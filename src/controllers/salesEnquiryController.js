@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
-import SalesEnquiry, { ENQUIRY_STATUSES, MAX_PRODUCTS, MAX_IMAGES_PER_PRODUCT } from '../models/SalesEnquiry.js';
+import SalesEnquiry, { ENQUIRY_STATUSES, MANUFACTURING_TYPES, MAX_PRODUCTS, MAX_IMAGES_PER_PRODUCT } from '../models/SalesEnquiry.js';
 import StoredFile from '../models/StoredFile.js';
+import Product from '../models/Product.js';
 import { sniffImageType } from '../middleware/upload.js';
 import ApiError from '../utils/ApiError.js';
 import asyncHandler from '../utils/asyncHandler.js';
@@ -12,8 +13,8 @@ const isSales = (req) => req.admin.role === 'sales';
 const scope = (req) => (isSales(req) ? { createdBy: req.admin._id } : {});
 
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
-const CLIENT_FIELDS = ['clientName', 'phone', 'place', 'email', 'company', 'brandName', 'notes'];
-const FLAGS = ['hasEcommerce', 'needsEcommerce', 'hasBrand', 'needsBranding'];
+const CLIENT_FIELDS = ['clientName', 'phone', 'place', 'address', 'email', 'company', 'website', 'brandName', 'notes'];
+const FLAGS = ['hasEcommerce', 'needsEcommerce', 'hasBrand', 'needsBranding', 'companyRegistered'];
 const removeFiles = (ids) => ids.length && StoredFile.deleteMany({ _id: { $in: ids } }).catch(() => {});
 
 const findOwn = async (req) => {
@@ -44,6 +45,10 @@ const buildFields = (data) => {
   FLAGS.forEach((k) => {
     if (data[k] !== undefined) fields[k] = data[k] === true;
   });
+  if (data.manufacturingType !== undefined) {
+    if (!['', ...MANUFACTURING_TYPES].includes(data.manufacturingType)) throw ApiError.badRequest('Choose OEM or ODM');
+    fields.manufacturingType = data.manufacturingType;
+  }
   if (data.status !== undefined) {
     if (!ENQUIRY_STATUSES.includes(data.status)) throw ApiError.badRequest('Invalid status');
     fields.status = data.status;
@@ -52,9 +57,23 @@ const buildFields = (data) => {
 };
 
 // Saves the uploaded images and returns the products array ready for the model
-const buildProducts = async (data, files, keepable) => {
+// Products must come from the admin catalogue. `legacyNames` lets an enquiry saved before the
+// catalogue existed keep its free-text product names when it is edited.
+const buildProducts = async (data, files, keepable, legacyNames = new Set()) => {
   const list = Array.isArray(data.products) ? data.products : [];
   if (list.length > MAX_PRODUCTS) throw ApiError.badRequest(`Up to ${MAX_PRODUCTS} products per enquiry`);
+
+  const ids = list.map((p) => p?.product).filter((id) => id && mongoose.isValidObjectId(id));
+  const catalog = new Map(
+    (await Product.find({ _id: { $in: ids }, isActive: true }).select('name')).map((c) => [String(c._id), c])
+  );
+  const resolved = list.map((p) => {
+    const item = catalog.get(String(p?.product));
+    if (item) return { product: item._id, name: item.name };
+    const name = typeof p?.name === 'string' ? p.name.trim() : '';
+    if (name && legacyNames.has(name)) return { product: null, name };
+    throw ApiError.badRequest('Select each product from the product list');
+  });
 
   // Check every file before saving any of them
   const byIndex = {};
@@ -85,9 +104,9 @@ const buildProducts = async (data, files, keepable) => {
       created.push(...saved.map((s) => s._id));
       products.push({
         ...(p.id && mongoose.isValidObjectId(p.id) && { _id: p.id }),
-        name: typeof p.name === 'string' ? p.name : '',
+        ...resolved[i],
         description: typeof p.description === 'string' ? p.description : '',
-        price: Number(p.price) || 0,
+        price: p.price === '' || p.price === null || p.price === undefined ? null : Number(p.price) || 0,
         quantity: Number(p.quantity) || 0,
         images: [...kept, ...saved.map((s) => s._id)],
       });
@@ -148,7 +167,9 @@ export const updateEnquiry = asyncHandler(async (req, res) => {
   const enquiry = await findOwn(req);
   const data = readBody(req);
   const before = enquiry.products.flatMap((p) => p.images.map(String));
-  const { products, created } = await buildProducts(data, req.files || [], new Set(before));
+  // Products already on this enquiry stay valid even if later hidden or deleted from the catalogue
+  const legacy = new Set(enquiry.products.map((p) => p.name));
+  const { products, created } = await buildProducts(data, req.files || [], new Set(before), legacy);
 
   enquiry.set({ ...buildFields(data), products, updatedBy: req.admin._id, odooDirty: true, odooAttempts: 0 });
   try {

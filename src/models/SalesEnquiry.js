@@ -1,17 +1,22 @@
 import mongoose from 'mongoose';
 import { toJSONPlugin } from './plugins.js';
 
-export const ENQUIRY_STATUSES = ['new', 'quoted', 'confirmed', 'lost'];
+// Matches the Odoo CRM pipeline stages
+export const ENQUIRY_STATUSES = ['new', 'qualified', 'product_solution', 'proposition', 'won', 'lost'];
+export const MANUFACTURING_TYPES = ['oem', 'odm'];
 export const MAX_PRODUCTS = 20;
 export const MAX_IMAGES_PER_PRODUCT = 5;
 
 // A product the client wants. Images are kept in the database (StoredFile) and served to staff only.
 const productSchema = new mongoose.Schema(
   {
+    // Catalogue product picked by the sales team (name is copied so old enquiries keep it)
+    product: { type: mongoose.Schema.Types.ObjectId, ref: 'Product', default: null },
     name: { type: String, required: [true, 'Product name is required'], trim: true, maxlength: 150 },
     description: { type: String, trim: true, maxlength: 2000, default: '' },
-    price: { type: Number, min: [0, 'Price cannot be negative'], default: 0 },
-    quantity: { type: Number, min: [0, 'Quantity cannot be negative'], default: 1 },
+    // Target price per unit (optional, null = not given) and MOQ (minimum order quantity)
+    price: { type: Number, min: [0, 'Target price cannot be negative'], default: null },
+    quantity: { type: Number, min: [0, 'MOQ cannot be negative'], default: 1 },
     total: { type: Number, default: 0 },
     images: {
       type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'StoredFile' }],
@@ -43,7 +48,13 @@ const salesEnquirySchema = new mongoose.Schema(
       default: '',
       match: [/^$|^\S+@\S+\.\S+$/, 'Enter a valid email'],
     },
+    address: { type: String, trim: true, maxlength: 500, default: '' },
     company: { type: String, trim: true, maxlength: 120, default: '' },
+    companyRegistered: { type: Boolean, default: false },
+    website: { type: String, trim: true, maxlength: 200, default: '' },
+
+    // OEM = we make the client's own design; ODM = we design and make it for them
+    manufacturingType: { type: String, enum: ['', ...MANUFACTURING_TYPES], default: '' },
 
     // Requirements
     hasEcommerce: { type: Boolean, default: false },

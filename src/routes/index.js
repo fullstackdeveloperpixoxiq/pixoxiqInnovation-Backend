@@ -6,6 +6,7 @@ import certificateController from '../controllers/certificateController.js';
 import certificateImageController from '../controllers/certificateImageController.js';
 import employeeController from '../controllers/employeeController.js';
 import serviceController from '../controllers/serviceController.js';
+import productController from '../controllers/productController.js';
 import { getStats } from '../controllers/dashboardController.js';
 import { getOdooConfig, getOdooStatus, listOdooJobs, syncOdooNow, testOdooConfig, updateOdooConfig } from '../controllers/odooController.js';
 import { aiAdminLimiter } from '../middleware/rateLimit.js';
@@ -43,6 +44,8 @@ router.post('/odoo/config/test', protect, authorize('superadmin'), aiAdminLimite
 router.get('/odoo/jobs', protect, authorize('superadmin'), aiAdminLimiter, listOdooJobs);
 router.use('/vacancies', protect, resourceRouter(vacancyController));
 router.use('/services', protect, resourceRouter(serviceController));
+// Product catalogue: admins manage it; sales users read it via /sales-enquiries/products
+router.use('/products', protect, authorize('superadmin', 'admin'), resourceRouter(productController));
 router.use(
   '/certificates',
   protect,

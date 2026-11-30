@@ -194,19 +194,22 @@ const yesNo = (v) => (v ? 'Yes' : 'No');
 
 const enquiryDescription = (e) => {
   const rows = e.products
-    .map((p, i) => `<tr><td>${i + 1}</td><td>${esc(p.name)}${p.description ? `<br/><small>${esc(p.description)}</small>` : ''}</td><td>${p.quantity}</td><td>${money(p.price)}</td><td>${money(p.total)}</td></tr>`)
+    .map((p, i) => `<tr><td>${i + 1}</td><td>${esc(p.name)}${p.description ? `<br/><small>${esc(p.description)}</small>` : ''}</td><td>${p.quantity}</td><td>${p.price == null ? '—' : money(p.price)}</td></tr>`)
     .join('');
   return [
     `<p><b>Client:</b> ${esc(e.clientName)}<br/><b>Phone:</b> ${esc(e.phone)}<br/><b>Place:</b> ${esc(e.place)}`,
+    e.address ? `<br/><b>Address:</b> ${esc(e.address).replace(/\n/g, '<br/>')}` : '',
     e.email ? `<br/><b>Email:</b> ${esc(e.email)}` : '',
-    e.company ? `<br/><b>Company:</b> ${esc(e.company)}` : '',
+    e.company ? `<br/><b>Company:</b> ${esc(e.company)} (registered: ${yesNo(e.companyRegistered)})` : '',
+    e.website ? `<br/><b>Website:</b> ${esc(e.website)}` : '',
     '</p>',
+    e.manufacturingType ? `<p><b>Type:</b> ${esc(e.manufacturingType.toUpperCase())}</p>` : '',
     '<p><b>Requirements</b><br/>',
     `Has e-commerce: ${yesNo(e.hasEcommerce)} · We build e-commerce: ${yesNo(e.needsEcommerce)}<br/>`,
     `Has brand: ${yesNo(e.hasBrand)}${e.hasBrand && e.brandName ? ` (${esc(e.brandName)})` : ''} · We do branding: ${yesNo(e.needsBranding)}</p>`,
     e.notes ? `<p><b>Notes</b><br/>${esc(e.notes).replace(/\n/g, '<br/>')}</p>` : '',
     rows
-      ? `<p><b>Products</b></p><table border="1" cellpadding="4"><tr><th>#</th><th>Product</th><th>Qty</th><th>Price</th><th>Total</th></tr>${rows}<tr><td colspan="4"><b>Grand total</b></td><td><b>${money(e.grandTotal)}</b></td></tr></table>`
+      ? `<p><b>Products</b></p><table border="1" cellpadding="4"><tr><th>#</th><th>Product</th><th>MOQ</th><th>Target price</th></tr>${rows}</table>`
       : '',
     `<p><small>Status: ${esc(e.status)} · Recorded via the sales portal</small></p>`,
   ].join('');

@@ -10,6 +10,7 @@ import {
   getEnquiryImage,
 } from '../controllers/salesEnquiryController.js';
 import { MAX_PRODUCTS, MAX_IMAGES_PER_PRODUCT } from '../models/SalesEnquiry.js';
+import productController from '../controllers/productController.js';
 
 // Product images: kept in memory, type checked from content and saved by the controller.
 // Field names are product_<index>, so any() is used and the controller validates the names.
@@ -27,6 +28,8 @@ const upload = multer({
 const router = Router();
 
 router.route('/').get(listEnquiries).post(upload, createEnquiry);
+router.get('/products', productController.listForSales); // before /:id
+
 router.route('/:id').get(getEnquiry).put(upload, updateEnquiry).delete(deleteEnquiry);
 router.get('/:id/images/:fileId', getEnquiryImage);
 
