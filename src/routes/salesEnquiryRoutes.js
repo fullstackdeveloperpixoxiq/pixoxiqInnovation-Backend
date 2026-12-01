@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import ApiError from '../utils/ApiError.js';
+import { authorize } from '../middleware/auth.js';
 import {
   listEnquiries,
   getEnquiry,
@@ -24,13 +25,13 @@ const upload = multer({
   },
 }).any();
 
-// Mounted at /api/sales-enquiries behind protect: sales users, admins and superadmins
+// Mounted at /api/sales-enquiries behind protect: sales users, admins and superadmins (delete: admins and superadmins only)
 const router = Router();
 
 router.route('/').get(listEnquiries).post(upload, createEnquiry);
 router.get('/products', productController.listForSales); // before /:id
 
-router.route('/:id').get(getEnquiry).put(upload, updateEnquiry).delete(deleteEnquiry);
+router.route('/:id').get(getEnquiry).put(upload, updateEnquiry).delete(authorize('superadmin', 'admin'), deleteEnquiry);
 router.get('/:id/images/:fileId', getEnquiryImage);
 
 export default router;

@@ -6,7 +6,8 @@ import { sniffImageType } from '../middleware/upload.js';
 import ApiError from '../utils/ApiError.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import { paginate } from '../utils/queryBuilder.js';
-import { queueEnquiry } from '../services/odooSync.js';
+import { queueEnquiry, deleteEnquiryLead } from '../services/odooSync.js';
+import { isOdooEnabled } from '../services/odoo.js';
 
 // Sales users see and edit only the enquiries they created; admins see everyone's
 const isSales = (req) => req.admin.role === 'sales';
@@ -187,6 +188,16 @@ export const updateEnquiry = asyncHandler(async (req, res) => {
 
 export const deleteEnquiry = asyncHandler(async (req, res) => {
   const enquiry = await findOwn(req);
+  // Odoo first: if it fails the enquiry is kept, so the delete can be retried
+  if (enquiry.odooId) {
+    if (!isOdooEnabled()) throw new ApiError(502, 'Odoo is not connected, so its lead cannot be deleted. Nothing was deleted.');
+    try {
+      await deleteEnquiryLead(enquiry.odooId);
+    } catch (err) {
+      console.error(`[odoo] deleting lead #${enquiry.odooId} failed:`, err.message);
+      throw new ApiError(502, `The lead could not be deleted from Odoo, so the enquiry was kept. ${err.message}`.slice(0, 400));
+    }
+  }
   await enquiry.deleteOne();
   removeFiles(enquiry.products.flatMap((p) => p.images));
   res.json({ success: true, message: 'Enquiry deleted', data: { id: enquiry.id } });

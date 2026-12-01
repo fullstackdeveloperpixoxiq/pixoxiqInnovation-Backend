@@ -257,7 +257,22 @@ export const pushEnquiry = async (enquiry) => {
   await attachFiles('crm.lead', id, fresh);
   enquiry.odooFiles = [...(enquiry.odooFiles || []), ...fresh.map((f) => f.id)];
   enquiry.odooDirty = false;
+
+  // Deleted in the admin panel while this push was running: do not leave an orphan lead
+  if (!(await SalesEnquiry.exists({ _id: enquiry._id }))) {
+    await deleteEnquiryLead(id);
+    throw new Error('enquiry was deleted during the push, lead removed');
+  }
   return id;
+};
+
+/** Permanently deletes an enquiry's CRM lead. Already deleted in Odoo counts as done. */
+export const deleteEnquiryLead = async (id) => {
+  const context = { active_test: false }; // lost leads are archived
+  const found = await odooCall('crm.lead', 'search_read', { domain: [['id', '=', id]], fields: ['id'], limit: 1, context });
+  if (!found.length) return;
+  await odooCall('crm.lead', 'unlink', { ids: [id] });
+  log(`deleted lead #${id}`);
 };
 
 // ---------- Push with retry ----------
