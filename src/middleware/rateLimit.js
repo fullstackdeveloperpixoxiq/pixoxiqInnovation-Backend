@@ -75,6 +75,16 @@ export const aiAdminLimiter = rateLimit({
   message: { success: false, message: 'Too many AI requests, please wait a minute' },
 });
 
+// Sales portal handwriting recognition (per signed-in user; runs after protect)
+export const handwritingLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 15,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: (req) => String(req.admin._id),
+  message: { success: false, message: 'Too many handwriting requests, please wait a minute' },
+});
+
 // Newsletter subscribe / verify / unsubscribe (per IP)
 export const newsletterLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,

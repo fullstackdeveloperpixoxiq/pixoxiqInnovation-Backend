@@ -5,10 +5,19 @@ import { ProviderError, joinUrl, parseJson, requestJson, streamSse } from './htt
 
 const headers = (apiKey) => (apiKey ? { Authorization: `Bearer ${apiKey}` } : {});
 
+// A message may carry one image: { type, data (base64) }
+const contentOf = (m) =>
+  m.image
+    ? [
+        { type: 'text', text: m.content },
+        { type: 'image_url', image_url: { url: `data:${m.image.type};base64,${m.image.data}` } },
+      ]
+    : m.content;
+
 const buildBody = ({ def, model, system, messages, temperature, maxTokens }) => {
   const body = {
     model,
-    messages: [{ role: 'system', content: system }, ...messages.map((m) => ({ role: m.role, content: m.content }))],
+    messages: [{ role: 'system', content: system }, ...messages.map((m) => ({ role: m.role, content: contentOf(m) }))],
   };
   if (typeof temperature === 'number') body.temperature = temperature;
   if (maxTokens) body[def.tokenParam || 'max_tokens'] = maxTokens;

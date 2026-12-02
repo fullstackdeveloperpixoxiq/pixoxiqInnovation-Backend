@@ -6,6 +6,8 @@ import { sniffImageType } from '../middleware/upload.js';
 import ApiError from '../utils/ApiError.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import { paginate } from '../utils/queryBuilder.js';
+import { readHandwriting } from '../ai/handwriting.js';
+import { AiConfigError } from '../ai/configService.js';
 import { queueEnquiry, deleteEnquiryLead } from '../services/odooSync.js';
 import { isOdooEnabled } from '../services/odoo.js';
 
@@ -201,6 +203,24 @@ export const deleteEnquiry = asyncHandler(async (req, res) => {
   await enquiry.deleteOne();
   removeFiles(enquiry.products.flatMap((p) => p.images));
   res.json({ success: true, message: 'Enquiry deleted', data: { id: enquiry.id } });
+});
+
+// Handwriting picture -> text. Nothing is stored; the user reviews the text in the form.
+export const convertHandwriting = asyncHandler(async (req, res) => {
+  const buffer = req.file?.buffer;
+  const type = sniffImageType(buffer);
+  if (!IMAGE_TYPES.includes(type)) throw ApiError.badRequest('A JPG, PNG or WEBP image is required');
+  let text;
+  try {
+    text = await readHandwriting({ buffer, type, field: String(req.body.field || 'text').slice(0, 40), multiline: req.body.multiline === 'true' });
+  } catch (err) {
+    if (err instanceof AiConfigError) throw new ApiError(503, 'Handwriting needs an AI provider. Ask a superadmin to set one in AI Configuration.');
+    console.error('[handwriting] failed:', err.code || err.name);
+    if (err.code === 'rate_limited') throw new ApiError(429, 'The AI limit is reached. Please type the text, or try again later.');
+    if (['bad_request', 'not_found'].includes(err.code)) throw new ApiError(502, 'The configured AI model could not read the image. It may not support images.');
+    throw new ApiError(502, 'Handwriting could not be converted. Please type the text, or try again.');
+  }
+  res.json({ success: true, data: { text } });
 });
 
 // Product image, for signed-in staff only (client product photos are not public)

@@ -6,13 +6,16 @@ const headers = (apiKey) => ({ 'x-goog-api-key': apiKey });
 
 const modelPath = (model) => (String(model).startsWith('models/') ? model : `models/${model}`);
 
+// A message may carry one image: { type, data (base64) }
+const partsOf = (m) => [...(m.image ? [{ inlineData: { mimeType: m.image.type, data: m.image.data } }] : []), { text: m.content }];
+
 const buildBody = ({ system, messages, temperature, maxTokens }) => {
   const generationConfig = {};
   if (typeof temperature === 'number') generationConfig.temperature = temperature;
   if (maxTokens) generationConfig.maxOutputTokens = maxTokens;
   return {
     systemInstruction: { parts: [{ text: system }] },
-    contents: messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+    contents: messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: partsOf(m) })),
     generationConfig,
   };
 };

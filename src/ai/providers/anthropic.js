@@ -6,6 +6,15 @@ const API_VERSION = '2023-06-01';
 
 const headers = (apiKey) => ({ 'x-api-key': apiKey, 'anthropic-version': API_VERSION });
 
+// A message may carry one image: { type, data (base64) }
+const contentOf = (m) =>
+  m.image
+    ? [
+        { type: 'image', source: { type: 'base64', media_type: m.image.type, data: m.image.data } },
+        { type: 'text', text: m.content },
+      ]
+    : m.content;
+
 export const chat = async ({ apiKey, baseUrl, model, system, messages, temperature, maxTokens, signal, onDelta }) => {
   if (!maxTokens) throw new ProviderError('Anthropic requires a maximum output token value', { code: 'bad_request', status: 400 });
   const url = joinUrl(baseUrl, 'messages');
@@ -13,7 +22,7 @@ export const chat = async ({ apiKey, baseUrl, model, system, messages, temperatu
     model,
     system,
     max_tokens: maxTokens,
-    messages: messages.map((m) => ({ role: m.role, content: m.content })),
+    messages: messages.map((m) => ({ role: m.role, content: contentOf(m) })),
   };
   if (typeof temperature === 'number') body.temperature = Math.min(temperature, 1);
 
