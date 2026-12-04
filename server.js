@@ -6,9 +6,11 @@ import { startOdooSync } from './src/services/odooSync.js';
 import { loadOdooConnection } from './src/services/odoo.js';
 import { startRecruitmentSync } from './src/services/recruitmentSync.js';
 import { emailStatus } from './src/services/emailService.js';
+import { backfillServiceImages } from './src/utils/serviceImages.js';
 
 const start = async () => {
   await connectDB();
+  await backfillServiceImages().catch((err) => console.error('[services] image backfill failed:', err.message));
   startAiBackgroundJobs();
   await loadOdooConnection().catch((err) => console.error('[odoo] could not load settings:', err.message));
   startOdooSync();
