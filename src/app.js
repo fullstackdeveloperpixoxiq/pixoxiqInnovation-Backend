@@ -57,6 +57,11 @@ app.get('/health', (req, res) => {
   });
 });
 
+// Hosting health checks often probe "/" by default
+app.get('/', (req, res) => {
+  res.status(200).json({ status: 'ok', message: 'PIXOXIQ API' });
+});
+
 app.get('/api/health', (req, res) => {
   res.json({ success: true, status: 'ok', time: new Date().toISOString() });
 });

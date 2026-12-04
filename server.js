@@ -9,15 +9,10 @@ import { emailStatus } from './src/services/emailService.js';
 import { backfillServiceImages } from './src/utils/serviceImages.js';
 
 const start = async () => {
-  await connectDB();
-  await backfillServiceImages().catch((err) => console.error('[services] image backfill failed:', err.message));
-  startAiBackgroundJobs();
-  await loadOdooConnection().catch((err) => console.error('[odoo] could not load settings:', err.message));
-  startOdooSync();
-  startRecruitmentSync();
-
-  const server = app.listen(env.port, () => {
-    console.log(`🚀 API running on http://localhost:${env.port} (${env.nodeEnv})`);
+  // Listen first so the host's health check (/ or /health, no database needed) passes
+  // right away; database queries made before the connection is ready wait for it.
+  const server = app.listen(env.port, '0.0.0.0', () => {
+    console.log(`🚀 API listening on port ${env.port} (${env.nodeEnv})`);
     const mail = emailStatus();
     console.log(
       mail.configured
@@ -25,6 +20,13 @@ const start = async () => {
         : '⚠️  Email NOT configured (set EMAIL_PROVIDER, BREVO_API_KEY, EMAIL_FROM): registration OTPs cannot be sent'
     );
   });
+
+  await connectDB();
+  await backfillServiceImages().catch((err) => console.error('[services] image backfill failed:', err.message));
+  startAiBackgroundJobs();
+  await loadOdooConnection().catch((err) => console.error('[odoo] could not load settings:', err.message));
+  startOdooSync();
+  startRecruitmentSync();
 
   const shutdown = (signal) => {
     console.log(`\n${signal} received, shutting down...`);
