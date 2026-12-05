@@ -3,13 +3,13 @@ import vacancyController from '../controllers/vacancyController.js';
 import certificateController from '../controllers/certificateController.js';
 import certificateImageController from '../controllers/certificateImageController.js';
 import serviceController from '../controllers/serviceController.js';
-import { submitMessage, MAX_ATTACHMENTS } from '../controllers/messageController.js';
+import { submitMessage, getEnquiryStatus, MAX_ATTACHMENTS } from '../controllers/messageController.js';
 import { submitApplication } from '../controllers/applicationController.js';
 import { getPublicCard } from '../controllers/visitingCardController.js';
 import { getPublicEmployeeCard } from '../controllers/employeeController.js';
 import { getFile } from '../controllers/fileController.js';
 import { getPublicAbout } from '../controllers/aboutController.js';
-import { formLimiter, newsletterLimiter, cookieConsentLimiter } from '../middleware/rateLimit.js';
+import { formLimiter, enquiryLimiter, enquiryStatusLimiter, newsletterLimiter, cookieConsentLimiter } from '../middleware/rateLimit.js';
 import { saveConsent, getConsent, withdrawConsent } from '../controllers/cookieConsentController.js';
 import announcementController from '../controllers/announcementController.js';
 import { subscribe, verify, unsubscribe } from '../controllers/newsletterController.js';
@@ -51,7 +51,10 @@ router.post('/cookie-consent', cookieConsentLimiter, optionalUser, saveConsent);
 router.get('/cookie-consent/:visitorId', getConsent);
 router.delete('/cookie-consent/:visitorId', cookieConsentLimiter, withdrawConsent);
 
-router.post('/contact', formLimiter, contactUpload, submitMessage);
+// Website enquiry form (validated, de-duplicated and pushed to Odoo CRM by the controller)
+router.post('/contact', enquiryLimiter, formLimiter, contactUpload, submitMessage);
+router.post('/enquiries', enquiryLimiter, formLimiter, contactUpload, submitMessage);
+router.get('/enquiries/:reference', enquiryStatusLimiter, getEnquiryStatus);
 router.post('/applications', formLimiter, optionalUser, resumeUpload, submitApplication);
 
 export default router;

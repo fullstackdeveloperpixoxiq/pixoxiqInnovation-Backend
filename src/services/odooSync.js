@@ -1,5 +1,4 @@
 import Vacancy from '../models/Vacancy.js';
-import Message from '../models/Message.js';
 import Application from '../models/Application.js';
 import StoredFile from '../models/StoredFile.js';
 import SalesEnquiry from '../models/SalesEnquiry.js';
@@ -7,6 +6,7 @@ import Admin from '../models/Admin.js';
 import env from '../config/env.js';
 import { isOdooEnabled, odooCall, odooFields } from './odoo.js';
 import { pullStatuses } from './odooStatus.js';
+import { syncEnquiry, queueEnquirySync, retryPendingEnquiries } from './enquirySync.js';
 
 // Website <-> Odoo sync:
 //  - Vacancies: published jobs in Odoo Recruitment (hr.job) are copied into the website's vacancies
@@ -85,23 +85,9 @@ const attachFiles = async (model, resId, files) => {
   }
 };
 
-export const pushMessage = async (message) => {
-  const [id] = await odooCall('crm.lead', 'create', {
-    vals_list: [
-      {
-        name: `Website enquiry – ${message.name}${message.company ? ` (${message.company})` : ''}`,
-        contact_name: message.name,
-        email_from: message.email,
-        phone: message.whatsapp || false,
-        partner_name: message.company || false,
-        description: message.message,
-      },
-    ],
-  });
-  // Files the visitor attached go to the lead too
-  await attachFiles('crm.lead', id, (message.attachments || []).map((a) => ({ id: a.file, name: a.name })));
-  return id;
-};
+// Contact messages / website enquiries are pushed by services/enquirySync.js (idempotent: lead
+// reference marker, worker lease, attempt log). Kept as an alias for existing callers.
+export const pushMessage = (message) => syncEnquiry(message._id, { trigger: 'manual' });
 
 // ---------- Job applications (website -> Recruitment applicant) ----------
 
@@ -296,9 +282,7 @@ const pushOne = async (doc, push, label) => {
 };
 
 // Called right after a form is saved. Never throws, never delays the visitor's response.
-export const queueMessage = (message) => {
-  if (isOdooEnabled()) pushOne(message, pushMessage, 'message');
-};
+export const queueMessage = (message) => queueEnquirySync(message);
 export const queueApplication = (application) => {
   if (isOdooEnabled()) pushOne(application, pushApplication, 'application');
 };
@@ -310,14 +294,13 @@ const pending = { odooId: null, odooAttempts: { $lt: MAX_ATTEMPTS } };
 
 export const retryPending = async () => {
   const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000); // only the last 30 days
-  const messages = await Message.find({ ...pending, createdAt: { $gte: since } }).limit(50);
-  for (const m of messages) await pushOne(m, pushMessage, 'message');
+  const messages = await retryPendingEnquiries();
   const applications = await Application.find({ ...pending, createdAt: { $gte: since } }).limit(50);
   for (const a of applications) await pushOne(a, pushApplication, 'application');
   // Enquiries: new ones and ones edited since the last push
   const enquiries = await SalesEnquiry.find({ odooDirty: true, odooAttempts: { $lt: MAX_ATTEMPTS }, updatedAt: { $gte: since } }).limit(50);
   for (const e of enquiries) await pushOne(e, pushEnquiry, 'enquiry');
-  return { messages: messages.length, applications: applications.length, enquiries: enquiries.length };
+  return { messages: messages.due, applications: applications.length, enquiries: enquiries.length };
 };
 
 // Applicants sent before admin-panel jobs existed in Odoo: link them to their job now
@@ -340,7 +323,11 @@ export const linkMissingJobs = async () => {
 };
 
 export const runOdooSync = async () => {
-  const vacancies = await syncVacancies();
+  // A vacancy sync failure must not hold back pending enquiries / applications
+  const vacancies = await syncVacancies().catch((err) => {
+    console.error('[odoo] vacancy sync failed:', err.message);
+    return { error: err.message };
+  });
   const retried = await retryPending();
   await linkMissingJobs().catch((err) => console.error('[odoo] job linking failed:', err.message));
   const statuses = await pullStatuses().catch((err) => {

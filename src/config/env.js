@@ -64,6 +64,16 @@ const env = {
     // Only needed for Odoo versions older than 19 (no JSON-2 API): the API user's login email
     username: (process.env.ODOO_USERNAME || '').trim(),
     syncMinutes: Math.max(Number(process.env.ODOO_SYNC_MINUTES) || 10, 1),
+    // Per-request timeout and the base delay between network retries (ms)
+    timeoutMs: Math.max(Number(process.env.ODOO_TIMEOUT_MS) || 20000, 100),
+    retryDelayMs: Math.max(Number(process.env.ODOO_RETRY_DELAY_MS) || 2000, 0),
+  },
+  // Website enquiry form: submissions per IP per 10 minutes, per email per hour, and the
+  // minimum seconds between opening the form and submitting it (bot check)
+  enquiry: {
+    perIpPer10Min: Number(process.env.ENQUIRY_RATE_LIMIT_PER_10_MIN) || 5,
+    perEmailPerHour: Number(process.env.ENQUIRY_EMAIL_LIMIT_PER_HOUR) || 5,
+    minFillSeconds: process.env.ENQUIRY_MIN_FILL_SECONDS !== undefined ? Number(process.env.ENQUIRY_MIN_FILL_SECONDS) : 3,
   },
   // Public website URL, used in newsletter verification / unsubscribe links
   siteUrl: (process.env.SITE_URL || 'https://www.pixoxiq.com').replace(/\/+$/, ''),

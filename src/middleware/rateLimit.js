@@ -18,6 +18,24 @@ export const formLimiter = rateLimit({
   message: { success: false, message: 'Too many submissions, please try again later' },
 });
 
+// Website enquiry form (per IP); a per-email limit is applied in the controller too
+export const enquiryLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  limit: env.enquiry.perIpPer10Min,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { success: false, code: 'rate_limited', message: 'Too many enquiries, please try again in a few minutes' },
+});
+
+// Customer enquiry status lookups (per IP): slows down reference / token guessing
+export const enquiryStatusLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many requests, please try again later' },
+});
+
 // Registration OTP verify / resend (per IP). Per-OTP attempt cap is enforced in the controller too.
 export const otpLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,

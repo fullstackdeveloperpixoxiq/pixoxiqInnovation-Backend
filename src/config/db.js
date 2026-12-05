@@ -9,6 +9,12 @@ const connectDB = async () => {
     const enquiries = conn.connection.collection('salesenquiries');
     await enquiries.updateMany({ status: 'quoted' }, { $set: { status: 'proposition' } });
     await enquiries.updateMany({ status: 'confirmed' }, { $set: { status: 'won' } });
+    // One-off (Phase 1 enquiries): contact messages saved before enquiry tracking get a source
+    // and an enquiry status from their Odoo state. Matches only records without `source`.
+    const messages = conn.connection.collection('messages');
+    await messages.updateMany({ source: { $exists: false }, odooId: { $ne: null } }, { $set: { source: 'legacy', enquiryStatus: 'synced' } });
+    await messages.updateMany({ source: { $exists: false }, odooAttempts: { $gte: 10 } }, { $set: { source: 'legacy', enquiryStatus: 'sync_failed' } });
+    await messages.updateMany({ source: { $exists: false } }, { $set: { source: 'legacy', enquiryStatus: 'pending_sync' } });
     return conn;
   } catch (err) {
     console.error('❌ MongoDB connection failed:', err.message);

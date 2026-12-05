@@ -31,7 +31,7 @@ const corsOptions = {
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   // X-Chat-Session: anonymous AI assistant session token sent by the public website
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'X-Chat-Session', 'X-Chat-Email'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'X-Chat-Session', 'X-Chat-Email', 'Idempotency-Key', 'X-Enquiry-Token'],
   maxAge: 86400,
   optionsSuccessStatus: 204,
 };
