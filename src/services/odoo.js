@@ -9,9 +9,13 @@ import { decryptSecret } from '../ai/crypto.js';
 // Connection: the settings saved by a superadmin in the admin panel (API key encrypted in the
 // database) when present, otherwise the ODOO_* environment variables.
 
-const TIMEOUT_MS = 20000;
 const NETWORK_RETRIES = 3;
 const RETRYABLE = ['UND_ERR_CONNECT_TIMEOUT', 'ETIMEDOUT', 'ECONNRESET', 'EAI_AGAIN', 'UND_ERR_SOCKET', 'TimeoutError'];
+// Failures where the request certainly never reached Odoo: the only ones a write may be retried on.
+// After a timeout or a dropped connection Odoo may already have applied the write, and sending it
+// again would create a duplicate record (callers recover from those with their own idempotency).
+const NOT_SENT = ['UND_ERR_CONNECT_TIMEOUT', 'EAI_AGAIN', 'ECONNREFUSED', 'ENOTFOUND'];
+const WRITE_METHODS = new Set(['create', 'write', 'unlink', 'copy', 'message_post', 'action_archive', 'action_unarchive']);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Only the origin is used, so a pasted browser address like https://x.odoo.com/odoo/... works */
@@ -59,7 +63,7 @@ export const createOdooClient = (conn) => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.timeout(env.odoo.timeoutMs),
       });
     } catch (err) {
       // Network-level failure: show the real reason (DNS, TLS, timeout...) instead of "fetch failed"
@@ -86,23 +90,25 @@ export const createOdooClient = (conn) => {
   };
 
   // Slow or flaky connections to Odoo are retried a few times before giving up
-  const post = async (path, body, headers = {}, attempt = 1) => {
+  const post = async (path, body, headers = {}, { write = false } = {}, attempt = 1) => {
     try {
       return await postOnce(path, body, headers);
     } catch (err) {
-      if (attempt < NETWORK_RETRIES && RETRYABLE.includes(err.code)) {
-        await wait(2000 * attempt);
-        return post(path, body, headers, attempt + 1);
+      if (attempt < NETWORK_RETRIES && (write ? NOT_SENT : RETRYABLE).includes(err.code)) {
+        await wait(env.odoo.retryDelayMs * attempt);
+        return post(path, body, headers, { write }, attempt + 1);
       }
       throw err;
     }
   };
 
   const callJson2 = async (model, method, params) => {
-    const res = await post(`/json/2/${model}/${method}`, params, {
-      Authorization: `bearer ${conn.apiKey}`,
-      'X-Odoo-Database': conn.db,
-    });
+    const res = await post(
+      `/json/2/${model}/${method}`,
+      params,
+      { Authorization: `bearer ${conn.apiKey}`, 'X-Odoo-Database': conn.db },
+      { write: WRITE_METHODS.has(method) }
+    );
     if (res.status === 404 && mode === null && /not ?found/i.test(errorText(res.data)) && !/model/i.test(errorText(res.data))) {
       return { notSupported: true };
     }
@@ -111,7 +117,8 @@ export const createOdooClient = (conn) => {
   };
 
   const jsonRpc = async (service, method, args) => {
-    const res = await post('/jsonrpc', { jsonrpc: '2.0', method: 'call', params: { service, method, args }, id: Date.now() });
+    const write = service === 'object' && WRITE_METHODS.has(args[4]);
+    const res = await post('/jsonrpc', { jsonrpc: '2.0', method: 'call', params: { service, method, args }, id: Date.now() }, {}, { write });
     if (!res.ok) throw new OdooError(`Odoo jsonrpc failed (${res.status})`, { status: res.status });
     if (res.data?.error) throw new OdooError(`Odoo: ${res.data.error.data?.message || res.data.error.message}`, { status: 400 });
     return res.data.result;

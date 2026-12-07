@@ -5,6 +5,8 @@ import ApiError from '../utils/ApiError.js';
 import asyncHandler from '../utils/asyncHandler.js';
 
 const SALES_ALLOWED = [/^\/api\/auth\/me(\/|\?|$)/, /^\/api\/sales-enquiries(\/|\?|$)/];
+// Production managers: their profile and the production (shop floor) API only
+const PRODUCTION_ALLOWED = [/^\/api\/auth\/me(\/|\?|$)/, /^\/api\/production(\/|\?|$)/];
 
 export const protect = asyncHandler(async (req, res, next) => {
   const header = req.headers.authorization || '';
@@ -28,6 +30,10 @@ export const protect = asyncHandler(async (req, res, next) => {
     throw ApiError.forbidden('Sales accounts can only use the sales portal');
   }
 
+  if (admin.role === 'production' && !PRODUCTION_ALLOWED.some((re) => re.test(req.originalUrl))) {
+    throw ApiError.forbidden('Production accounts can only use the production dashboard');
+  }
+
   req.admin = admin;
   next();
 });
@@ -36,6 +42,8 @@ const HR_ROUTES = [
   { method: 'GET', re: /^\/api\/auth\/me$/ },
   { method: 'PATCH', re: /^\/api\/auth\/me(\/password)?$/ },
   { method: '*', re: /^\/api\/ai\/job-queries(\/.*)?$/ },
+  // Consultation bookings (HR manages them; actions checked again in appointmentRoutes)
+  { method: '*', re: /^\/api\/appointments(\/.*)?$/ },
   // Vacancy names for the Job Queries filter (read only)
   { method: 'GET', re: /^\/api\/vacancies\/?$/ },
 ];
