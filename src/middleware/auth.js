@@ -36,6 +36,8 @@ const HR_ROUTES = [
   { method: 'GET', re: /^\/api\/auth\/me$/ },
   { method: 'PATCH', re: /^\/api\/auth\/me(\/password)?$/ },
   { method: '*', re: /^\/api\/ai\/job-queries(\/.*)?$/ },
+  // Consultation bookings (HR manages them; actions checked again in appointmentRoutes)
+  { method: '*', re: /^\/api\/appointments(\/.*)?$/ },
   // Vacancy names for the Job Queries filter (read only)
   { method: 'GET', re: /^\/api\/vacancies\/?$/ },
 ];

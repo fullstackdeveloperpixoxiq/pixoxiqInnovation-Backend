@@ -36,6 +36,22 @@ export const enquiryStatusLimiter = rateLimit({
   message: { success: false, message: 'Too many requests, please try again later' },
 });
 
+// Consultation booking (per IP): availability reads and booking requests
+export const appointmentReadLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  limit: 60,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { success: false, code: 'rate_limited', message: 'Too many requests, please try again in a few minutes' },
+});
+export const appointmentBookLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  limit: env.appointment.bookingsPerIpPer10Min,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { success: false, code: 'rate_limited', message: 'Too many booking attempts, please try again in a few minutes' },
+});
+
 // Registration OTP verify / resend (per IP). Per-OTP attempt cap is enforced in the controller too.
 export const otpLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,

@@ -9,6 +9,8 @@ export const createFakeOdoo = ({ apiKey, db }) => {
     // Milliseconds to hold every JSON-2 answer. The call is still carried out first, so a client
     // timeout loses the response of a write that Odoo did apply (like a real slow Odoo).
     delayMs: 0,
+    // When set (e.g. 'calendar.event.create' or a list), only those calls are delayed
+    delayOnly: null,
     // ir.attachment create answers HTTP 500 while true
     failAttachments: false,
     calls: [],
@@ -51,6 +53,32 @@ export const createFakeOdoo = ({ apiKey, db }) => {
       { id: 1, name: 'Material Availability', loss_type: 'availability' },
       { id: 7, name: 'Fully Productive Time', loss_type: 'productive' },
     ],
+    // Appointments (Odoo 19 appointment + calendar): ids and field names as read from PIXOXIQ's Odoo
+    users: [
+      { id: 2, name: 'Muhammed Musthafa', email: 'ceo@example.test', partner_id: [3, 'Muhammed Musthafa'], resource_calendar_id: [1, 'Standard 40 hours/week'] },
+      { id: 12, name: 'Kavya VS', email: 'hr@example.test', partner_id: [37, 'Kavya VS'], resource_calendar_id: false },
+    ],
+    appointmentTypes: [
+      {
+        id: 5, name: 'PIXOXIQ Consultation', active: true, appointment_duration: 2.5, appointment_tz: 'Asia/Calcutta', min_schedule_hours: 24,
+        max_schedule_days: 30, min_cancellation_hours: 24, slot_creation_interval: 0.5, staff_user_ids: [12], user_capacity: 1,
+        slot_ids: [51, 52, 53, 54, 55, 56, 57, 58, 59, 60], work_hours_activated: false, schedule_based_on: 'users', lead_create: false,
+        auto_confirm: false, has_payment_step: false,
+      },
+    ],
+    // Monday-Friday 09:00-13:00 and 14:00-18:00 (weekday "1" = Monday)
+    slots: [1, 2, 3, 4, 5].flatMap((d, i) => [
+      { id: 51 + i * 2, slot_type: 'recurring', weekday: String(d), start_hour: 9, end_hour: 13, start_datetime: false, end_datetime: false, allday: false, restrict_to_user_ids: [] },
+      { id: 52 + i * 2, slot_type: 'recurring', weekday: String(d), start_hour: 14, end_hour: 18, start_datetime: false, end_datetime: false, allday: false, restrict_to_user_ids: [] },
+    ]),
+    events: [],
+    bookingLines: [],
+    resources: [],
+    calendarLeaves: [],
+    hrLeaves: [],
+    attendances: [],
+    // calendar.event create answers HTTP 500 while true
+    failEventCreate: false,
     nextId: 100,
   };
 
@@ -68,18 +96,38 @@ export const createFakeOdoo = ({ apiKey, db }) => {
       'mrp.workcenter': ['name', 'code', 'employee_ids', 'company_id'],
       'mrp.workcenter.productivity': ['workorder_id', 'workcenter_id', 'employee_id', 'user_id', 'loss_id', 'loss_type', 'date_start', 'date_end', 'duration', 'description', 'company_id'],
       'mrp.workcenter.productivity.loss': ['name', 'loss_type', 'manual'],
+      'calendar.event': ['name', 'description', 'start', 'stop', 'allday', 'start_date', 'stop_date', 'show_as', 'appointment_status', 'appointment_type_id', 'user_id', 'partner_ids', 'event_tz', 'opportunity_id', 'booking_line_ids', 'active'],
+      'appointment.booking.line': ['calendar_event_id', 'appointment_user_id', 'capacity_reserved', 'capacity_used', 'appointment_type_id'],
     }[model]);
 
   // Minimal domain evaluation for the domains the integration uses
-  const matches = (rec, domain = []) =>
-    domain.every(([field, op, value]) => {
-      const v = rec[field];
-      if (op === '=') return value === false ? !v : v === value;
-      if (op === '=ilike') return String(v || '').toLowerCase() === String(value).toLowerCase();
-      if (op === 'in') return value.includes(v);
-      if (op === 'ilike') return String(v || '').toLowerCase().includes(String(value).toLowerCase());
-      throw new Error(`fake odoo: unsupported operator ${op}`);
-    });
+  const idOf = (v) => (Array.isArray(v) ? v[0] : v);
+  const term = (rec, [field, op, value]) => {
+    const raw = rec[field];
+    const v = Array.isArray(raw) && raw.length === 2 && typeof raw[1] === 'string' ? raw[0] : raw; // many2one [id, name]
+    if (op === '=') return value === false ? !v : v === value;
+    if (op === '!=') return value === false ? Boolean(v) : v !== value;
+    if (op === '=ilike') return String(v || '').toLowerCase() === String(value).toLowerCase();
+    if (op === 'in') return Array.isArray(v) ? v.some((x) => value.includes(idOf(x))) : value.includes(v);
+    if (op === 'ilike') return String(v || '').toLowerCase().includes(String(value).toLowerCase());
+    if (op === '<') return v !== false && v != null && v < value;
+    if (op === '>') return v !== false && v != null && v > value;
+    throw new Error(`fake odoo: unsupported operator ${op}`);
+  };
+  // Odoo domains in prefix notation: '|' / '&' take the next two expressions, the rest are ANDed
+  const matches = (rec, domain = []) => {
+    let i = 0;
+    const expr = () => {
+      const t = domain[i++];
+      if (t === '|') return [expr(), expr()].some(Boolean);
+      if (t === '&') return [expr(), expr()].every(Boolean);
+      if (t === '!') return !expr();
+      return term(rec, t);
+    };
+    let ok = true;
+    while (i < domain.length) ok = expr() && ok;
+    return ok;
+  };
 
   const table = (model) => ({ 'hr.applicant': state.applicants, 'hr.job': state.jobs, 'ir.attachment': state.attachments, 'utm.source': state.sources, 'crm.lead': state.leads, 'res.country': state.countries,
       'hr.employee': state.employees,
@@ -87,7 +135,19 @@ export const createFakeOdoo = ({ apiKey, db }) => {
       'mrp.workcenter': state.workcenters,
       'mrp.workcenter.productivity': state.productivity,
       'mrp.workcenter.productivity.loss': state.losses,
+      'res.users': state.users,
+      'appointment.type': state.appointmentTypes,
+      'appointment.slot': state.slots,
+      'calendar.event': state.events,
+      'appointment.booking.line': state.bookingLines,
+      'resource.resource': state.resources,
+      'resource.calendar.leaves': state.calendarLeaves,
+      'hr.leave': state.hrLeaves,
+      'resource.calendar.attendance': state.attendances,
     }[model]);
+  // Archived records are hidden unless context.active_test is false (models with `active` only)
+  const visible = (model, rows, p) => (model === 'calendar.event' && p.context?.active_test !== false ? rows.filter((r) => r.active !== false) : rows);
+  const pick = (r, fields) => ({ id: r.id, ...Object.fromEntries((fields?.length ? fields : Object.keys(r)).map((f) => [f, r[f] ?? false])) });
 
   const handle = (model, method, p) => {
     if (method === 'fields_get') {
@@ -99,10 +159,30 @@ export const createFakeOdoo = ({ apiKey, db }) => {
     if (model === 'res.users' && method === 'search_count') return { body: 1 };
     const rows = table(model);
     if (!rows) return { status: 404, body: { message: `the model '${model}' does not exist` } };
-    if (method === 'search_count') return { body: rows.filter((r) => matches(r, p.domain)).length };
+    if (method === 'search_count') return { body: visible(model, rows, p).filter((r) => matches(r, p.domain)).length };
     if (method === 'search_read') {
-      const found = rows.filter((r) => matches(r, p.domain)).slice(0, p.limit || undefined);
+      const found = visible(model, rows, p).filter((r) => matches(r, p.domain)).slice(0, p.limit || undefined);
       return { body: found.map((r) => ({ id: r.id, ...Object.fromEntries((p.fields || []).map((f) => [f, r[f] ?? false])) })) };
+    }
+    if (method === 'read') return { body: rows.filter((r) => p.ids.includes(r.id)).map((r) => pick(r, p.fields)) };
+    if (model === 'calendar.event' && method === 'create') {
+      if (state.failEventCreate) throw Object.assign(new Error('calendar error'), { status: 500 });
+      const ids = p.vals_list.map((vals) => {
+        const unknown = Object.keys(vals).filter((k) => !fieldsOf(model).includes(k));
+        if (unknown.length) throw Object.assign(new Error(`Invalid field ${unknown.join(', ')} on model calendar.event`), { status: 422 });
+        for (const req of ['name', 'start', 'stop']) if (!vals[req]) throw Object.assign(new Error(`Missing required field ${req}`), { status: 422 });
+        if (vals.opportunity_id && !state.leads.some((l) => l.id === vals.opportunity_id)) throw Object.assign(new Error('Record does not exist (crm.lead)'), { status: 422 });
+        const id = (state.nextId += 1);
+        const { partner_ids: partners = [], booking_line_ids: lines = [], ...rest } = vals;
+        const lineIds = lines.map(([, , lv]) => {
+          const lid = (state.nextId += 1);
+          state.bookingLines.push({ id: lid, calendar_event_id: [id, vals.name], appointment_user_id: [lv.appointment_user_id, 'user'], capacity_reserved: lv.capacity_reserved, capacity_used: lv.capacity_reserved, appointment_type_id: vals.appointment_type_id });
+          return lid;
+        });
+        rows.push({ id, active: true, allday: false, show_as: 'busy', ...rest, appointment_type_id: vals.appointment_type_id ? [vals.appointment_type_id, 'type'] : false, user_id: vals.user_id ? [vals.user_id, 'user'] : false, opportunity_id: vals.opportunity_id ? [vals.opportunity_id, 'lead'] : false, partner_ids: partners.flatMap((c) => (c[0] === 6 ? c[2] : c[0] === 4 ? [c[1]] : [])), booking_line_ids: lineIds });
+        return id;
+      });
+      return { body: ids };
     }
     if (method === 'create') {
       const ids = p.vals_list.map((vals) => {
@@ -164,7 +244,7 @@ export const createFakeOdoo = ({ apiKey, db }) => {
       if (state.mode === 'denied' && ['create', 'write'].includes(method)) return send(403, { name: 'odoo.exceptions.AccessError', message: `You are not allowed to modify '${model}' records.` });
       try {
         const out = handle(model, method, JSON.parse(raw || '{}'));
-        if (state.delayMs) return setTimeout(() => !res.destroyed && send(out.status || 200, out.body), state.delayMs);
+        if (state.delayMs && (!state.delayOnly || [].concat(state.delayOnly).includes(`${model}.${method}`))) return setTimeout(() => !res.destroyed && send(out.status || 200, out.body), state.delayMs);
         return send(out.status || 200, out.body);
       } catch (err) {
         return send(err.status || 500, { message: err.message });

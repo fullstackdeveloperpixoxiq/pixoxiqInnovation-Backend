@@ -46,7 +46,7 @@ const reviewSchema = new mongoose.Schema(
       phone: { type: String, trim: true, maxlength: 25, default: '' },
     },
     contactConfirmedAt: Date,
-    // Meeting booking eligibility (booking itself is a later phase)
+    // Consultation booking eligibility (set by an admin when approving the enquiry)
     meetingEligible: { type: Boolean, default: false },
   },
   { _id: false }
@@ -103,6 +103,9 @@ const messageSchema = new mongoose.Schema(
     payloadHash: { type: String, select: false },
     // Customer status lookup: SHA-256 of the access token returned once at submission
     accessTokenHash: { type: String, select: false },
+    // Consultation booking link token (emailed when the enquiry is approved for a meeting)
+    bookingTokenHash: { type: String, select: false },
+    bookingTokenIssuedAt: Date,
     // Odoo sync: id of the crm.lead created in Odoo, null until pushed
     odooId: { type: Number, default: null, index: true },
     odooSyncedAt: Date,

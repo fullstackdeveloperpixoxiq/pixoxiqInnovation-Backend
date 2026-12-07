@@ -75,6 +75,30 @@ const env = {
     perEmailPerHour: Number(process.env.ENQUIRY_EMAIL_LIMIT_PER_HOUR) || 5,
     minFillSeconds: process.env.ENQUIRY_MIN_FILL_SECONDS !== undefined ? Number(process.env.ENQUIRY_MIN_FILL_SECONDS) : 3,
   },
+  // Consultation booking (Phase 1B). Odoo Calendar is the source of truth; booking stays off
+  // until APPOINTMENT_TYPE_ID names the "PIXOXIQ Consultation" appointment type in Odoo.
+  appointment: {
+    typeId: Number(process.env.APPOINTMENT_TYPE_ID) || null,
+    // Odoo res.users ids: HR manages bookings (the appointment's staff user), CEO is notified
+    hrUserId: Number(process.env.APPOINTMENT_HR_USER_ID) || 12,
+    ceoUserId: Number(process.env.APPOINTMENT_CEO_USER_ID) || 2,
+    // Optional overrides of the notification addresses (otherwise the Odoo users' emails)
+    hrEmail: (process.env.APPOINTMENT_HR_EMAIL || '').trim(),
+    ceoEmail: (process.env.APPOINTMENT_CEO_EMAIL || '').trim(),
+    // What the customer is told; the reserved block is the Odoo appointment type's duration
+    meetingMinutes: Math.min(Math.max(Number(process.env.APPOINTMENT_MEETING_MINUTES) || 60, 15), 180),
+    // Allowed range for the Odoo type's duration (the internal reserved block), hours
+    minBlockHours: 2,
+    maxBlockHours: 3,
+    timeZone: process.env.APPOINTMENT_TIME_ZONE || 'Asia/Kolkata',
+    // How often bookings are refreshed from Odoo (HR changes made directly in Odoo)
+    syncSeconds: Math.max(Number(process.env.APPOINTMENT_SYNC_SECONDS) || 120, 15),
+    // Admin panel roles that may approve / reject / reschedule / cancel (HR by default)
+    managerRoles: (process.env.APPOINTMENT_MANAGER_ROLES || 'hr').split(',').map((r) => r.trim()).filter(Boolean),
+    bookingsPerIpPer10Min: Number(process.env.APPOINTMENT_RATE_LIMIT_PER_10_MIN) || 10,
+  },
+  // Admin panel address used in HR / CEO notification links
+  adminUrl: (process.env.ADMIN_PANEL_URL || 'https://pixoxiqinnovation-adminpanel.onrender.com').replace(/\/+$/, ''),
   // Public website URL, used in newsletter verification / unsubscribe links
   siteUrl: (process.env.SITE_URL || 'https://www.pixoxiq.com').replace(/\/+$/, ''),
   // Newsletter email delivery. EMAIL_PROVIDER: "resend" or "brevo" (auto-detected from the key

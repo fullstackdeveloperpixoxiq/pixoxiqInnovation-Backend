@@ -19,6 +19,10 @@ import {
   REFERENCE_PATTERN,
 } from '../services/enquiryValidation.js';
 import StoredFile from '../models/StoredFile.js';
+import { REVIEW_DECISIONS } from '../models/Message.js';
+import { findEnquiryForCustomer } from '../services/appointments.js';
+import { bookingState } from './appointmentController.js';
+import { isEmailConfigured, sendEmail } from '../services/emailService.js';
 import { sniffDocumentType } from '../middleware/upload.js';
 
 export const MAX_ATTACHMENTS = 3;
@@ -137,18 +141,20 @@ export const submitMessage = asyncHandler(async (req, res) => {
 
 // Customer status lookup: reference + the access token returned at submission. Wrong or missing
 // token -> 404 (does not reveal whether the reference exists).
-// Customer status lookup: reference + the access token returned at submission. Wrong or missing
-// token -> 404 (does not reveal whether the reference exists).
+// Accepts the token returned at submission or the booking-link token emailed on approval.
 export const getEnquiryStatus = asyncHandler(async (req, res) => {
-  const reference = String(req.params.reference || '').toUpperCase();
-  const token = req.get('X-Enquiry-Token') || '';
-  if (!REFERENCE_PATTERN.test(reference) || !token || token.length > 200) throw ApiError.notFound('Enquiry not found');
-  const message = await Message.findOne({ reference }).select('+accessTokenHash');
-  const expected = message?.accessTokenHash ? Buffer.from(message.accessTokenHash, 'hex') : null;
-  const given = Buffer.from(hashToken(token), 'hex');
-  if (!expected || expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) throw ApiError.notFound('Enquiry not found');
+  const message = await findEnquiryForCustomer(req.params.reference, req.get('X-Enquiry-Token') || '');
   res.set('Cache-Control', 'no-store');
-  res.json({ success: true, data: customerView(message) });
+  const approved = message.review?.decision === 'approved';
+  res.json({
+    success: true,
+    data: {
+      ...customerView(message),
+      ...(approved && { status: 'approved', label: 'Approved by our team' }),
+      ...(message.review?.decision === 'rejected' && { status: 'closed', label: 'Closed' }),
+      booking: await bookingState(message),
+    },
+  });
 });
 
 // ---------- Admin ----------
@@ -255,6 +261,75 @@ export const getMessageAttachment = asyncHandler(async (req, res) => {
     'Content-Disposition': `${req.query.download ? 'attachment' : 'inline'}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`,
   });
   res.send(file.data);
+});
+
+// ---------- Review (approve for a consultation) ----------
+
+const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+const bookingLink = (reference, token) => `${env.siteUrl}/appointment?ref=${encodeURIComponent(reference)}#t=${encodeURIComponent(token)}`;
+
+const emailBookingLink = (message, link) =>
+  sendEmail({
+    to: message.email,
+    subject: `PIXOXIQ – book your consultation (${message.reference})`,
+    html:
+      `<div style="font-family:Arial,sans-serif;max-width:560px"><h2>Your enquiry was approved</h2>` +
+      `<p>Hello ${esc(message.name)},</p><p>Thank you for your enquiry <b>${esc(message.reference)}</b>. Our team would like to meet you. ` +
+      `Please choose a convenient time for a consultation (about ${env.appointment.meetingMinutes} minutes):</p>` +
+      `<p><a href="${esc(link)}" style="display:inline-block;padding:10px 18px;background:#111;color:#fff;text-decoration:none;border-radius:6px">Choose a time</a></p>` +
+      `<p style="color:#666;font-size:12px">This link is personal: please do not share it.</p></div>`,
+  });
+
+/**
+ * Admin review decision. Body: { decision, meetingEligible, reason, resendLink }.
+ * Approving with meetingEligible issues a personal booking link (emailed to the customer when
+ * email is configured, and returned so the admin can send it another way).
+ */
+export const reviewMessage = asyncHandler(async (req, res) => {
+  const message = await Message.findById(req.params.id);
+  if (!message) throw ApiError.notFound('Message not found');
+  if (!message.reference) throw ApiError.badRequest('Only website enquiries can be reviewed');
+  const { decision, meetingEligible, reason, resendLink } = req.body || {};
+  if (decision !== undefined && !REVIEW_DECISIONS.includes(decision)) throw ApiError.badRequest('Invalid decision');
+  const wasEligible = message.review?.decision === 'approved' && message.review?.meetingEligible;
+  if (decision !== undefined) {
+    message.review.decision = decision;
+    message.review.decidedBy = req.admin._id;
+    message.review.decidedAt = new Date();
+    if (decision !== 'pending' && message.enquiryStatus !== 'under_review') {
+      message.enquiryStatus = 'under_review';
+      message.statusUpdatedAt = new Date();
+      message.statusUpdatedBy = req.admin._id;
+    }
+  }
+  if (meetingEligible !== undefined) message.review.meetingEligible = Boolean(meetingEligible);
+  if (reason !== undefined) message.review.reason = String(reason).trim().slice(0, 2000);
+  if (message.review.decision !== 'approved') message.review.meetingEligible = false;
+  const eligible = message.review.decision === 'approved' && message.review.meetingEligible;
+  if (eligible && !message.odooId) throw new ApiError(409, 'This enquiry is not in Odoo CRM yet. Retry the Odoo sync first, then approve it for a consultation.');
+
+  let link = null;
+  let emailed = false;
+  if (eligible && (!wasEligible || resendLink)) {
+    const token = crypto.randomBytes(24).toString('base64url');
+    message.bookingTokenHash = hashToken(token);
+    message.bookingTokenIssuedAt = new Date();
+    link = bookingLink(message.reference, token);
+  }
+  await message.save();
+  if (link && isEmailConfigured()) {
+    emailed = await emailBookingLink(message, link).then(() => true, (err) => {
+      console.error('[appointments] booking link email failed:', String(err.message).slice(0, 200));
+      return false;
+    });
+  }
+  res.json({
+    success: true,
+    message: link ? (emailed ? 'Approved. The booking link was emailed to the customer.' : 'Approved. Email is not available: send the booking link to the customer.') : 'Review saved',
+    data: message,
+    ...(link && { bookingLink: link, emailed }),
+  });
 });
 
 // Manual Odoo sync retry (admin / superadmin). Safe to repeat: links an existing lead with the

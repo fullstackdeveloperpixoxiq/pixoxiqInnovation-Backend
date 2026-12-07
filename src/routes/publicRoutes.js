@@ -9,7 +9,8 @@ import { getPublicCard } from '../controllers/visitingCardController.js';
 import { getPublicEmployeeCard } from '../controllers/employeeController.js';
 import { getFile } from '../controllers/fileController.js';
 import { getPublicAbout } from '../controllers/aboutController.js';
-import { formLimiter, enquiryLimiter, enquiryStatusLimiter, newsletterLimiter, cookieConsentLimiter } from '../middleware/rateLimit.js';
+import { formLimiter, enquiryLimiter, enquiryStatusLimiter, newsletterLimiter, cookieConsentLimiter, appointmentReadLimiter, appointmentBookLimiter } from '../middleware/rateLimit.js';
+import { getCustomerAppointments, getCustomerAvailability, createCustomerAppointment } from '../controllers/appointmentController.js';
 import { saveConsent, getConsent, withdrawConsent } from '../controllers/cookieConsentController.js';
 import announcementController from '../controllers/announcementController.js';
 import { subscribe, verify, unsubscribe } from '../controllers/newsletterController.js';
@@ -55,6 +56,10 @@ router.delete('/cookie-consent/:visitorId', cookieConsentLimiter, withdrawConsen
 router.post('/contact', enquiryLimiter, formLimiter, contactUpload, submitMessage);
 router.post('/enquiries', enquiryLimiter, formLimiter, contactUpload, submitMessage);
 router.get('/enquiries/:reference', enquiryStatusLimiter, getEnquiryStatus);
+// Consultation booking for an approved enquiry (reference + X-Enquiry-Token)
+router.get('/enquiries/:reference/appointments', enquiryStatusLimiter, getCustomerAppointments);
+router.get('/enquiries/:reference/appointments/availability', appointmentReadLimiter, getCustomerAvailability);
+router.post('/enquiries/:reference/appointments', appointmentBookLimiter, createCustomerAppointment);
 router.post('/applications', formLimiter, optionalUser, resumeUpload, submitApplication);
 
 export default router;

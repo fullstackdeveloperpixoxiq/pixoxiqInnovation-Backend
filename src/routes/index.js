@@ -24,6 +24,7 @@ import announcementRoutes from './announcementRoutes.js';
 import newsletterRoutes from './newsletterRoutes.js';
 import cookieConsentRoutes from './cookieConsentRoutes.js';
 import aboutRoutes from './aboutRoutes.js';
+import appointmentRoutes from './appointmentRoutes.js';
 
 const router = Router();
 
@@ -87,5 +88,6 @@ router.use('/announcements', protect, announcementRoutes);
 router.use('/newsletter', protect, newsletterRoutes);
 router.use('/cookie-consents', protect, cookieConsentRoutes);
 router.use('/about', protect, aboutRoutes);
+router.use('/appointments', protect, appointmentRoutes);
 
 export default router;
