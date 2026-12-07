@@ -27,7 +27,6 @@ import aboutRoutes from './aboutRoutes.js';
 import kioskRoutes from './kioskRoutes.js';
 import productionRoutes from './productionRoutes.js';
 import appointmentRoutes from './appointmentRoutes.js';
-import hrRoutes from '../modules/hr/hrRoutes.js';
 
 const router = Router();
 
@@ -49,8 +48,6 @@ router.put('/odoo/config', protect, authorize('superadmin'), updateOdooConfig);
 router.post('/odoo/config/test', protect, authorize('superadmin'), aiAdminLimiter, testOdooConfig);
 router.get('/odoo/jobs', protect, authorize('superadmin'), aiAdminLimiter, listOdooJobs);
 router.use('/vacancies', protect, resourceRouter(vacancyController));
-// HR portal (HR-portal app): live Odoo HR data
-router.use('/hr', hrRoutes);
 router.post('/services/upload', protect, createUploader('services', { databaseFields: ['image'] }).single('image'), serviceController.uploadImage);
 router.use('/services', protect, resourceRouter(serviceController));
 // Product catalogue: admins manage it; sales users read it via /sales-enquiries/products
