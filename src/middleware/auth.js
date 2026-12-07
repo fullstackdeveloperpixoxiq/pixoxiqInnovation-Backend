@@ -46,6 +46,8 @@ const HR_ROUTES = [
   { method: '*', re: /^\/api\/appointments(\/.*)?$/ },
   // Vacancy names for the Job Queries filter (read only)
   { method: 'GET', re: /^\/api\/vacancies\/?$/ },
+  // HR portal (read only in phase 1)
+  { method: 'GET', re: /^\/api\/hr(\/.*)?$/ },
 ];
 const hrAllowed = (req) => {
   const path = req.originalUrl.split('?')[0].replace(/\/+$/, '') || '/';
