@@ -24,6 +24,8 @@ import announcementRoutes from './announcementRoutes.js';
 import newsletterRoutes from './newsletterRoutes.js';
 import cookieConsentRoutes from './cookieConsentRoutes.js';
 import aboutRoutes from './aboutRoutes.js';
+import kioskRoutes from './kioskRoutes.js';
+import productionRoutes from './productionRoutes.js';
 import appointmentRoutes from './appointmentRoutes.js';
 
 const router = Router();
@@ -33,6 +35,8 @@ router.use('/public/chat', chatRoutes);
 router.use('/public', publicRoutes);
 router.use('/auth', authRoutes);
 router.use('/account', accountRoutes);
+// Shop floor kiosk: registered tablets + employee kiosk sessions (no admin login)
+router.use('/kiosk', kioskRoutes);
 
 // Admin (JWT protected)
 router.get('/dashboard/stats', protect, getStats);
@@ -88,6 +92,7 @@ router.use('/announcements', protect, announcementRoutes);
 router.use('/newsletter', protect, newsletterRoutes);
 router.use('/cookie-consents', protect, cookieConsentRoutes);
 router.use('/about', protect, aboutRoutes);
+router.use('/production', protect, productionRoutes);
 router.use('/appointments', protect, appointmentRoutes);
 
 export default router;

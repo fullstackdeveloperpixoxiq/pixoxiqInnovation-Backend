@@ -68,6 +68,10 @@ const env = {
     timeoutMs: Math.max(Number(process.env.ODOO_TIMEOUT_MS) || 20000, 100),
     retryDelayMs: Math.max(Number(process.env.ODOO_RETRY_DELAY_MS) || 2000, 0),
   },
+  // Shop floor kiosk: factory time zone (hourly slots and daily totals)
+  production: {
+    timeZone: process.env.PRODUCTION_TIME_ZONE || 'Asia/Kolkata',
+  },
   // Website enquiry form: submissions per IP per 10 minutes, per email per hour, and the
   // minimum seconds between opening the form and submitting it (bot check)
   enquiry: {

@@ -5,6 +5,8 @@ import ApiError from '../utils/ApiError.js';
 import asyncHandler from '../utils/asyncHandler.js';
 
 const SALES_ALLOWED = [/^\/api\/auth\/me(\/|\?|$)/, /^\/api\/sales-enquiries(\/|\?|$)/];
+// Production managers: their profile and the production (shop floor) API only
+const PRODUCTION_ALLOWED = [/^\/api\/auth\/me(\/|\?|$)/, /^\/api\/production(\/|\?|$)/];
 
 export const protect = asyncHandler(async (req, res, next) => {
   const header = req.headers.authorization || '';
@@ -26,6 +28,10 @@ export const protect = asyncHandler(async (req, res, next) => {
   // Sales users only reach the sales portal API: their own profile and client enquiries
   if (admin.role === 'sales' && !SALES_ALLOWED.some((re) => re.test(req.originalUrl))) {
     throw ApiError.forbidden('Sales accounts can only use the sales portal');
+  }
+
+  if (admin.role === 'production' && !PRODUCTION_ALLOWED.some((re) => re.test(req.originalUrl))) {
+    throw ApiError.forbidden('Production accounts can only use the production dashboard');
   }
 
   req.admin = admin;
