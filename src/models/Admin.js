@@ -21,9 +21,12 @@ const adminSchema = new mongoose.Schema(
       minlength: [8, 'Password must be at least 8 characters'],
       select: false,
     },
-    // hr: Job Queries only (enforced in middleware/auth.js)
-    // sales: sales portal only (client enquiries), see middleware/auth.js
-    role: { type: String, enum: ['superadmin', 'admin', 'hr', 'sales', 'production'], default: 'admin' },
+    // Built-in role (superadmin, admin, hr, sales, production) or a role name added in Settings (models/Role.js).
+    // Checked against the built-ins and the Role collection in authController.
+    role: { type: String, trim: true, maxlength: 40, default: 'admin' },
+    // Ticked admin panel sections (config/sections.js). Not set = older account: access follows the
+    // built-in role as before (see middleware/auth.js). Ignored for superadmins (full access).
+    permissions: { type: [String], default: undefined },
     isActive: { type: Boolean, default: true },
     lastLogin: Date,
     passwordChangedAt: Date,

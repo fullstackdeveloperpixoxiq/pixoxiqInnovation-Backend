@@ -3,6 +3,10 @@ import env from '../config/env.js';
 import Admin from '../models/Admin.js';
 import ApiError from '../utils/ApiError.js';
 import asyncHandler from '../utils/asyncHandler.js';
+import { sectionAllows } from '../config/sections.js';
+
+// Accounts with ticked sections (Settings > Admin users). Superadmins always have full access.
+export const usesPermissions = (admin) => admin.role !== 'superadmin' && Array.isArray(admin.permissions);
 
 const SALES_ALLOWED = [/^\/api\/auth\/me(\/|\?|$)/, /^\/api\/sales-enquiries(\/|\?|$)/];
 // Production managers: their profile and the production (shop floor) API only
@@ -22,6 +26,16 @@ export const protect = asyncHandler(async (req, res, next) => {
     throw ApiError.unauthorized('Password changed, please log in again');
   }
 
+  // Accounts with ticked sections: only the API paths of those sections (config/sections.js)
+  if (usesPermissions(admin)) {
+    if (!sectionAllows(admin.permissions, req)) throw ApiError.forbidden('Your account has no access to this section');
+    // Lets role checks deeper in the routes accept the account (superadmin-only actions excluded)
+    req.sectionAccess = true;
+    req.admin = admin;
+    return next();
+  }
+
+  // Older accounts without ticked sections keep the built-in role rules below.
   // HR accounts may only use Job Queries (and their own profile); enforced here for every
   // protected route, so hiding menu items in the admin panel is not the only barrier
   if (admin.role === 'hr' && !hrAllowed(req)) throw ApiError.forbidden('Your HR account can only access Job Queries');
@@ -54,7 +68,10 @@ const hrAllowed = (req) => {
   return HR_ROUTES.some((r) => (r.method === '*' || r.method === req.method) && r.re.test(path));
 };
 
+// Role check inside routes. An account whose ticked sections already opened this path passes too,
+// except for superadmin-only actions, which no tick can open.
 export const authorize = (...roles) => (req, res, next) => {
-  if (!roles.includes(req.admin.role)) return next(ApiError.forbidden('You do not have permission for this action'));
+  const sectionOk = req.sectionAccess && roles.some((r) => r !== 'superadmin');
+  if (!sectionOk && !roles.includes(req.admin.role)) return next(ApiError.forbidden('You do not have permission for this action'));
   next();
 };

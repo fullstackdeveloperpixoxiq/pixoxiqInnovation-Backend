@@ -69,7 +69,7 @@ export const createCustomerAppointment = asyncHandler(async (req, res) => {
 // ---------- Admin panel (HR manages; admins and superadmins can view) ----------
 
 export const requireManager = (req, res, next) => {
-  if (!env.appointment.managerRoles.includes(req.admin.role)) return next(ApiError.forbidden('Only HR can manage consultation bookings'));
+  if (!req.sectionAccess && !env.appointment.managerRoles.includes(req.admin.role)) return next(ApiError.forbidden('Only HR can manage consultation bookings'));
   next();
 };
 
