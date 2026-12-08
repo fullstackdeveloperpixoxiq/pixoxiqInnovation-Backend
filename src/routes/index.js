@@ -49,7 +49,7 @@ router.put('/odoo/config', protect, authorize('superadmin'), updateOdooConfig);
 router.post('/odoo/config/test', protect, authorize('superadmin'), aiAdminLimiter, testOdooConfig);
 router.get('/odoo/jobs', protect, authorize('superadmin'), aiAdminLimiter, listOdooJobs);
 router.use('/vacancies', protect, resourceRouter(vacancyController));
-// HR portal (HR-portal app): live Odoo HR data
+// HR portal (pixoxiq.com/department/hr): live Odoo HR data
 router.use('/hr', hrRoutes);
 router.post('/services/upload', protect, createUploader('services', { databaseFields: ['image'] }).single('image'), serviceController.uploadImage);
 router.use('/services', protect, resourceRouter(serviceController));

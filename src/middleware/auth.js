@@ -36,9 +36,9 @@ export const protect = asyncHandler(async (req, res, next) => {
   }
 
   // Older accounts without ticked sections keep the built-in role rules below.
-  // HR accounts may only use Job Queries (and their own profile); enforced here for every
-  // protected route, so hiding menu items in the admin panel is not the only barrier
-  if (admin.role === 'hr' && !hrAllowed(req)) throw ApiError.forbidden('Your HR account can only access Job Queries');
+  // HR accounts: Job Queries, Consultations and the HR portal (and their own profile); enforced here
+  // for every protected route, so hiding menu items in the admin panel is not the only barrier
+  if (admin.role === 'hr' && !hrAllowed(req)) throw ApiError.forbidden('Your HR account has no access to this section');
   // Sales users only reach the sales portal API: their own profile and client enquiries
   if (admin.role === 'sales' && !SALES_ALLOWED.some((re) => re.test(req.originalUrl))) {
     throw ApiError.forbidden('Sales accounts can only use the sales portal');

@@ -88,8 +88,6 @@ const attachFiles = async (model, resId, files) => {
 
 // Contact messages / website enquiries are pushed by services/enquirySync.js (idempotent: lead
 // reference marker, worker lease, attempt log). Kept as an alias for existing callers.
-export const pushMessage = (message) => syncEnquiry(message._id, { trigger: 'manual' });
-
 // ---------- Job applications (website -> Recruitment applicant) ----------
 
 // Odoo job position for an application. Vacancies created in the admin panel have no Odoo job

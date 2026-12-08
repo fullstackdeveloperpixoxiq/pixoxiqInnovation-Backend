@@ -16,7 +16,6 @@ import {
   hashToken,
   newReference,
   cleanLine,
-  REFERENCE_PATTERN,
 } from '../services/enquiryValidation.js';
 import StoredFile from '../models/StoredFile.js';
 import { REVIEW_DECISIONS } from '../models/Message.js';

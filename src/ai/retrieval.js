@@ -153,12 +153,3 @@ export const searchKnowledge = async (query, { topK = 6, minRelevance = 0.2, emb
   return { mode, results };
 };
 
-export const indexStats = async () => {
-  const idx = await getIndex();
-  const byKey = {};
-  idx.chunks.forEach((c) => {
-    const k = c.vector ? c.embeddingKey : '(keyword only)';
-    byKey[k] = (byKey[k] || 0) + 1;
-  });
-  return { chunks: idx.chunks.length, byEmbedding: byKey };
-};
