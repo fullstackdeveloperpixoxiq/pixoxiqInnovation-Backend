@@ -29,6 +29,7 @@ import productionRoutes from './productionRoutes.js';
 import appointmentRoutes from './appointmentRoutes.js';
 import hrRoutes from '../modules/hr/hrRoutes.js';
 import warehouseRoutes from '../modules/warehouse/warehouseRoutes.js';
+import manufacturingRoutes from '../modules/manufacturing/manufacturingRoutes.js';
 
 const router = Router();
 
@@ -54,6 +55,8 @@ router.use('/vacancies', protect, resourceRouter(vacancyController));
 router.use('/hr', hrRoutes);
 // Warehouse portal (pixoxiq.com/department/warehouse): live Odoo Inventory data
 router.use('/warehouse', warehouseRoutes);
+// Production portal (pixoxiq.com/department/production): live Odoo Manufacturing data
+router.use('/manufacturing', manufacturingRoutes);
 router.post('/services/upload', protect, createUploader('services', { databaseFields: ['image'] }).single('image'), serviceController.uploadImage);
 router.use('/services', protect, resourceRouter(serviceController));
 // Product catalogue: admins manage it; sales users read it via /sales-enquiries/products

@@ -9,8 +9,8 @@ import { sectionAllows } from '../config/sections.js';
 export const usesPermissions = (admin) => admin.role !== 'superadmin' && Array.isArray(admin.permissions);
 
 const SALES_ALLOWED = [/^\/api\/auth\/me(\/|\?|$)/, /^\/api\/sales-enquiries(\/|\?|$)/];
-// Production managers: their profile and the production (shop floor) API only
-const PRODUCTION_ALLOWED = [/^\/api\/auth\/me(\/|\?|$)/, /^\/api\/production(\/|\?|$)/];
+// Production managers: their profile, the production (shop floor) API and the production portal (Odoo, read only)
+const PRODUCTION_ALLOWED = [/^\/api\/auth\/me(\/|\?|$)/, /^\/api\/production(\/|\?|$)/, /^\/api\/manufacturing(\/|\?|$)/];
 
 export const protect = asyncHandler(async (req, res, next) => {
   const header = req.headers.authorization || '';
