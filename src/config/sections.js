@@ -32,6 +32,7 @@ export const SECTIONS = [
   { key: 'jobQueries', label: 'Job Queries', group: 'AI Assistant', api: [{ re: api('ai/job-queries') }, { method: 'GET', re: /^\/api\/vacancies$/ }] },
   { key: 'generalQueries', label: 'General Queries', group: 'AI Assistant', api: [{ re: api('ai/general-queries') }] },
 
+  { key: 'warehouse', label: 'Warehouse Portal (Odoo stock, transfers, locations)', group: 'Portals', api: [{ method: 'GET', re: api('warehouse') }] },
   { key: 'hrPortal', label: 'HR Portal (Odoo employees, departments, dashboard)', group: 'Portals', api: [{ method: 'GET', re: api('hr') }] },
 ];
 
