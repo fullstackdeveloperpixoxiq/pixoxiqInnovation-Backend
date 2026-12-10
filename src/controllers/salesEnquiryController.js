@@ -16,7 +16,7 @@ const isSales = (req) => req.admin.role === 'sales';
 const scope = (req) => (isSales(req) ? { createdBy: req.admin._id } : {});
 
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
-const CLIENT_FIELDS = ['clientName', 'phone', 'phone2', 'whatsapp', 'place', 'address', 'email', 'company', 'website', 'brandName', 'notes'];
+const CLIENT_FIELDS = ['clientName', 'clientName2', 'phone', 'phone2', 'whatsapp', 'place', 'address', 'email', 'company', 'website', 'brandName', 'notes'];
 const FLAGS = ['hasEcommerce', 'needsEcommerce', 'hasBrand', 'needsBranding', 'companyRegistered'];
 const removeFiles = (ids) => ids.length && StoredFile.deleteMany({ _id: { $in: ids } }).catch(() => {});
 
@@ -130,7 +130,7 @@ export const listEnquiries = asyncHandler(async (req, res) => {
   // paginate only accepts string filter values, so the owner id is passed as a string
   const query = { ...req.query, ...(isSales(req) && { createdBy: String(req.admin._id) }) };
   const { items, pagination } = await paginate(SalesEnquiry, query, {
-    searchFields: ['clientName', 'phone', 'phone2', 'whatsapp', 'place', 'email', 'company', 'brandName'],
+    searchFields: ['clientName', 'clientName2', 'phone', 'phone2', 'whatsapp', 'place', 'email', 'company', 'brandName'],
     filterFields: ['status', 'createdBy'],
     defaultSort: '-createdAt',
     populate: { path: 'createdBy', select: 'name email' },

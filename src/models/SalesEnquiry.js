@@ -32,6 +32,8 @@ const salesEnquirySchema = new mongoose.Schema(
   {
     // Client details
     clientName: { type: String, required: [true, 'Client name is required'], trim: true, maxlength: 100 },
+    // Second contact at the same company (optional)
+    clientName2: { type: String, trim: true, maxlength: 100, default: '' },
     phone: {
       type: String,
       required: [true, 'Phone is required'],

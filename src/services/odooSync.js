@@ -182,7 +182,7 @@ const enquiryDescription = (e) => {
     .map((p, i) => `<tr><td>${i + 1}</td><td>${esc(p.name)}${p.description ? `<br/><small>${esc(p.description)}</small>` : ''}</td><td>${p.quantity}</td><td>${p.price == null ? '—' : money(p.price)}</td></tr>`)
     .join('');
   return [
-    `<p><b>Client:</b> ${esc(e.clientName)}<br/><b>Phone:</b> ${esc(e.phone)}<br/><b>Place:</b> ${esc(e.place)}`,
+    `<p><b>Client:</b> ${esc(e.clientName)}${e.clientName2 ? `<br/><b>Client 2:</b> ${esc(e.clientName2)}` : ''}<br/><b>Phone:</b> ${esc(e.phone)}<br/><b>Place:</b> ${esc(e.place)}`,
     e.phone2 ? `<br/><b>Contact number 2:</b> ${esc(e.phone2)}` : '',
     e.whatsapp ? `<br/><b>WhatsApp:</b> ${esc(e.whatsapp)}` : '',
     e.address ? `<br/><b>Address:</b> ${esc(e.address).replace(/\n/g, '<br/>')}` : '',
