@@ -32,6 +32,7 @@ import warehouseRoutes from '../modules/warehouse/warehouseRoutes.js';
 import manufacturingRoutes from '../modules/manufacturing/manufacturingRoutes.js';
 import developmentRoutes from '../modules/development/developmentRoutes.js';
 import accountingRoutes from '../modules/accounting/accountingRoutes.js';
+import qualityRoutes from '../modules/quality/qualityRoutes.js';
 
 const router = Router();
 
@@ -63,6 +64,8 @@ router.use('/manufacturing', manufacturingRoutes);
 router.use('/development', developmentRoutes);
 // Accounts portal (pixoxiq.com/department/accounts): live Odoo invoices, bills, payments, bank
 router.use('/accounting', accountingRoutes);
+// QC portal (pixoxiq.com/department/qc): live Odoo Quality checks, alerts, control points
+router.use('/quality', qualityRoutes);
 router.post('/services/upload', protect, createUploader('services', { databaseFields: ['image'] }).single('image'), serviceController.uploadImage);
 router.use('/services', protect, resourceRouter(serviceController));
 // Product catalogue: admins manage it; sales users read it via /sales-enquiries/products

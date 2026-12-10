@@ -36,6 +36,7 @@ export const SECTIONS = [
   { key: 'productionPortal', label: 'Production Portal (Odoo manufacturing orders, work orders, work centres)', group: 'Portals', api: [{ method: 'GET', re: api('manufacturing') }] },
   { key: 'developerPortal', label: 'Developer Portal (Odoo projects, tasks, timesheets)', group: 'Portals', api: [{ method: 'GET', re: api('development') }] },
   { key: 'accountsPortal', label: 'Accounts Portal (Odoo invoices, bills, payments, bank)', group: 'Portals', api: [{ method: 'GET', re: api('accounting') }] },
+  { key: 'qcPortal', label: 'QC Portal (Odoo quality checks, alerts, control points)', group: 'Portals', api: [{ method: 'GET', re: api('quality') }] },
   { key: 'hrPortal', label: 'HR Portal (Odoo employees, departments, dashboard)', group: 'Portals', api: [{ method: 'GET', re: api('hr') }] },
 ];
 
