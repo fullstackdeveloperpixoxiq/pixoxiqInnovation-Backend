@@ -24,6 +24,7 @@ import announcementRoutes from './announcementRoutes.js';
 import newsletterRoutes from './newsletterRoutes.js';
 import cookieConsentRoutes from './cookieConsentRoutes.js';
 import aboutRoutes from './aboutRoutes.js';
+import processRoutes from './processRoutes.js';
 import kioskRoutes from './kioskRoutes.js';
 import productionRoutes from './productionRoutes.js';
 import appointmentRoutes from './appointmentRoutes.js';
@@ -110,6 +111,8 @@ router.use('/announcements', protect, announcementRoutes);
 router.use('/newsletter', protect, newsletterRoutes);
 router.use('/cookie-consents', protect, cookieConsentRoutes);
 router.use('/about', protect, aboutRoutes);
+// Home page "Our Process" section: steps and their SVG / image / video
+router.use('/process', protect, processRoutes);
 router.use('/production', protect, productionRoutes);
 router.use('/appointments', protect, appointmentRoutes);
 

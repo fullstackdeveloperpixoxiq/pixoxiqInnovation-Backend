@@ -7,6 +7,7 @@ export const SECTIONS = [
   { key: 'dashboard', label: 'Dashboard', group: 'Overview', api: [{ method: 'GET', re: /^\/api\/dashboard\/stats$/ }, { method: 'GET', re: /^\/api\/odoo\/status$/ }] },
 
   { key: 'about', label: 'About Us', group: 'Content', api: [{ re: api('about') }] },
+  { key: 'process', label: 'Our Process (home page steps)', group: 'Content', api: [{ re: api('process') }] },
   { key: 'services', label: 'Services', group: 'Content', api: [{ re: api('services') }] },
   { key: 'certificates', label: 'Company Certifications', group: 'Content', api: [{ re: api('certificates') }, { re: api('certificate-images') }] },
   { key: 'vacancies', label: 'Vacancies', group: 'Content', api: [{ re: api('vacancies') }] },

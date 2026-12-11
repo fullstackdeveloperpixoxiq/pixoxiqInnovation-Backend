@@ -27,5 +27,20 @@ export const getFile = asyncHandler(async (req, res) => {
     const ascii = name.replace(/[^\x20-\x7e]/g, '_');
     res.set('Content-Disposition', `inline; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`);
   }
+  // Videos: answer byte-range requests so browsers (Safari needs this) can play and seek
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+  if (file.contentType.startsWith('video/') && range) {
+    const size = file.data.length;
+    let start = range[1] === '' ? size - Number(range[2]) : Number(range[1]);
+    let end = range[1] === '' || range[2] === '' ? size - 1 : Math.min(Number(range[2]), size - 1);
+    if (Number.isNaN(start) || start < 0) start = 0;
+    if (start > end || start >= size) {
+      res.status(416).set('Content-Range', `bytes */${size}`);
+      return res.end();
+    }
+    res.status(206).set({ 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
+    return res.end(file.data.subarray(start, end + 1));
+  }
+  if (file.contentType.startsWith('video/')) res.set('Accept-Ranges', 'bytes');
   res.send(file.data);
 });

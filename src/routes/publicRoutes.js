@@ -9,6 +9,7 @@ import { getPublicCard } from '../controllers/visitingCardController.js';
 import { getPublicEmployeeCard } from '../controllers/employeeController.js';
 import { getFile } from '../controllers/fileController.js';
 import { getPublicAbout } from '../controllers/aboutController.js';
+import { getPublicProcess } from '../controllers/processController.js';
 import { formLimiter, enquiryLimiter, enquiryStatusLimiter, newsletterLimiter, cookieConsentLimiter, appointmentReadLimiter, appointmentBookLimiter } from '../middleware/rateLimit.js';
 import { getCustomerAppointments, getCustomerAvailability, createCustomerAppointment } from '../controllers/appointmentController.js';
 import { saveConsent, getConsent, withdrawConsent } from '../controllers/cookieConsentController.js';
@@ -42,6 +43,7 @@ router.get('/visiting-card', getPublicCard);
 router.get('/visiting-card/:slug', getPublicEmployeeCard);
 router.get('/files/:id', getFile);
 router.get('/about', getPublicAbout);
+router.get('/process', getPublicProcess);
 
 router.get('/announcements', announcementController.getPublic);
 router.post('/newsletter/subscribe', newsletterLimiter, subscribe);
