@@ -22,6 +22,7 @@ export const SECTIONS = [
   { key: 'production', label: 'Production', group: 'Inbox', api: [{ re: api('production') }] },
   { key: 'users', label: 'Registered Users', group: 'Inbox', api: [{ re: api('users') }] },
   { key: 'cookieConsents', label: 'Cookie Consents', group: 'Inbox', api: [{ re: api('cookie-consents') }] },
+  { key: 'warranty', label: 'Warranty (dispatched serial numbers, warranty periods)', group: 'Inbox', api: [{ re: api('warranty') }] },
 
   {
     key: 'assistant',

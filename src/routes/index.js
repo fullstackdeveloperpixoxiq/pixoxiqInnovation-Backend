@@ -30,6 +30,7 @@ import productionRoutes from './productionRoutes.js';
 import appointmentRoutes from './appointmentRoutes.js';
 import hrRoutes from '../modules/hr/hrRoutes.js';
 import warehouseRoutes from '../modules/warehouse/warehouseRoutes.js';
+import warrantyRoutes from '../modules/warranty/warrantyRoutes.js';
 import manufacturingRoutes from '../modules/manufacturing/manufacturingRoutes.js';
 import developmentRoutes from '../modules/development/developmentRoutes.js';
 import accountingRoutes from '../modules/accounting/accountingRoutes.js';
@@ -59,6 +60,8 @@ router.use('/vacancies', protect, resourceRouter(vacancyController));
 router.use('/hr', hrRoutes);
 // Warehouse portal (pixoxiq.com/department/warehouse): live Odoo Inventory data
 router.use('/warehouse', warehouseRoutes);
+// Warranty: serial numbers of dispatched products (Odoo deliveries) and their warranty status
+router.use('/warranty', warrantyRoutes);
 // Production portal (pixoxiq.com/department/production): live Odoo Manufacturing data
 router.use('/manufacturing', manufacturingRoutes);
 // Developer portal (pixoxiq.com/department/developer): live Odoo Project and Timesheets data
