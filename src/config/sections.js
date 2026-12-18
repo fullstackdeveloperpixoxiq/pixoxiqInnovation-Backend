@@ -23,6 +23,7 @@ export const SECTIONS = [
   { key: 'users', label: 'Registered Users', group: 'Inbox', api: [{ re: api('users') }] },
   { key: 'cookieConsents', label: 'Cookie Consents', group: 'Inbox', api: [{ re: api('cookie-consents') }] },
   { key: 'warranty', label: 'Warranty (dispatched serial numbers, warranty periods)', group: 'Inbox', api: [{ re: api('warranty') }] },
+  { key: 'idCards', label: 'ID Cards (employee ID cards from Odoo)', group: 'Inbox', api: [{ method: 'GET', re: api('id-cards') }] },
 
   {
     key: 'assistant',
