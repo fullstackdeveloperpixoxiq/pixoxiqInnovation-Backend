@@ -98,3 +98,28 @@ export const setCardStatus = asyncHandler(async (req, res) => {
   }
   res.json({ success: true, message: `ID card is ${active ? 'active' : 'inactive'}`, data: cardRow(r, null, card) });
 });
+
+// GET /api/public/id-card/:number  — an employee opens their own card by ID number (no login).
+// Sends only what is printed on the card. An inactive card (switched off, or the employee left)
+// is refused without any employee details.
+export const getPublicIdCard = asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const number = String(req.params.number || '').trim();
+  const notFound = () => ApiError.notFound('No employee found with this ID number. Check the number and try again.');
+  if (!/^[A-Za-z0-9_-]{1,30}$/.test(number)) throw notFound();
+
+  const fields = await requireModel('hr.employee', 'ID cards');
+  const image = fields.has('image_1024') ? 'image_1024' : 'image_512';
+  const [r] = await odoo('hr.employee', 'search_read', {
+    domain: [['barcode', '=', number], ['active', 'in', [true, false]]],
+    fields: pick(fields, [...BASE, image]),
+    order: 'active desc, id desc', // a current employee wins if a number was ever reused
+    limit: 1,
+    context: ALL,
+  });
+  if (!r) throw notFound();
+  const card = cardRow(r, image, await IdCard.findOne({ odooEmployeeId: r.id }));
+  if (card.status !== 'active') throw ApiError.forbidden('This ID card is not active. Please contact HR.');
+  const { name, idNumber, designation, department, photo } = card;
+  res.json({ success: true, data: { name, idNumber, designation, department, photo } });
+});

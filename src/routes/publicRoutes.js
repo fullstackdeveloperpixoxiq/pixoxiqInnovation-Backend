@@ -10,11 +10,12 @@ import { getPublicEmployeeCard } from '../controllers/employeeController.js';
 import { getFile } from '../controllers/fileController.js';
 import { getPublicAbout } from '../controllers/aboutController.js';
 import { getPublicProcess } from '../controllers/processController.js';
-import { formLimiter, enquiryLimiter, enquiryStatusLimiter, newsletterLimiter, cookieConsentLimiter, appointmentReadLimiter, appointmentBookLimiter } from '../middleware/rateLimit.js';
+import { formLimiter, enquiryLimiter, enquiryStatusLimiter, newsletterLimiter, cookieConsentLimiter, appointmentReadLimiter, appointmentBookLimiter, idCardLimiter } from '../middleware/rateLimit.js';
 import { getCustomerAppointments, getCustomerAvailability, createCustomerAppointment } from '../controllers/appointmentController.js';
 import { saveConsent, getConsent, withdrawConsent } from '../controllers/cookieConsentController.js';
 import announcementController from '../controllers/announcementController.js';
 import { subscribe, verify, unsubscribe } from '../controllers/newsletterController.js';
+import { getPublicIdCard } from '../modules/idcards/idCardController.js';
 import { optionalUser } from '../middleware/userAuth.js';
 import { createUploader, DOCX_TYPE } from '../middleware/upload.js';
 
@@ -41,6 +42,8 @@ router.get('/services/:slug', serviceController.getPublicBySlug);
 
 router.get('/visiting-card', getPublicCard);
 router.get('/visiting-card/:slug', getPublicEmployeeCard);
+// Employees view their own ID card by ID number (pixoxiq.com/employees/idcard)
+router.get('/id-card/:number', idCardLimiter, getPublicIdCard);
 router.get('/files/:id', getFile);
 router.get('/about', getPublicAbout);
 router.get('/process', getPublicProcess);

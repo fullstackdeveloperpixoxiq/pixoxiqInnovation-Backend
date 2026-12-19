@@ -136,3 +136,12 @@ export const cookieConsentLimiter = rateLimit({
   legacyHeaders: false,
   message: { success: false, message: 'Too many requests, please try again in a few minutes' },
 });
+
+// Employee ID card page (per IP): slows down guessing of ID numbers
+export const idCardLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { success: false, code: 'rate_limited', message: 'Too many attempts, please try again in 15 minutes' },
+});
