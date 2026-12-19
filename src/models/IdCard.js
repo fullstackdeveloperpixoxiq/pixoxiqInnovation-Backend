@@ -1,9 +1,10 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
 
-// Issued employee ID cards. Employee details stay in Odoo; this keeps only the card's own state:
-// whether it is active, its expiry, its version (a reissue makes older printed cards invalid),
-// a random token for a future QR verify page, and an audit trail of admin actions.
+// ID card switch per employee. Employee details stay in Odoo; a record is made the first time an
+// admin changes the switch (no record = active). Also keeps a random token for a future QR verify
+// page and an audit trail of who switched the card. version, issuedAt, revokedReason and the
+// 'issued', 'reissued' and 'expiry' actions are no longer written; kept for older records.
 const historySchema = new mongoose.Schema(
   {
     action: { type: String, enum: ['issued', 'revoked', 'reactivated', 'reissued', 'expiry'], required: true },
@@ -18,10 +19,9 @@ const idCardSchema = new mongoose.Schema(
   {
     odooEmployeeId: { type: Number, required: true, unique: true },
     employeeName: { type: String, default: '' }, // for the audit trail if the employee is later deleted in Odoo
-    status: { type: String, enum: ['active', 'revoked'], default: 'active' },
+    status: { type: String, enum: ['active', 'revoked'], default: 'active' }, // revoked = "Inactive" in the admin panel
     version: { type: Number, default: 1 },
     issuedAt: { type: Date, default: Date.now },
-    validUntil: { type: Date, default: null }, // null: no expiry
     revokedReason: { type: String, default: '' },
     token: { type: String, unique: true, default: () => crypto.randomBytes(12).toString('base64url') },
     history: { type: [historySchema], default: [] },
