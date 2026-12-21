@@ -8,6 +8,7 @@ export const SECTIONS = [
 
   { key: 'about', label: 'About Us', group: 'Content', api: [{ re: api('about') }] },
   { key: 'process', label: 'Our Process (home page steps)', group: 'Content', api: [{ re: api('process') }] },
+  { key: 'testimonials', label: 'Testimonials (client reviews, review link)', group: 'Content', api: [{ re: api('testimonials') }] },
   { key: 'services', label: 'Services', group: 'Content', api: [{ re: api('services') }] },
   { key: 'certificates', label: 'Company Certifications', group: 'Content', api: [{ re: api('certificates') }, { re: api('certificate-images') }] },
   { key: 'vacancies', label: 'Vacancies', group: 'Content', api: [{ re: api('vacancies') }] },

@@ -25,6 +25,7 @@ import newsletterRoutes from './newsletterRoutes.js';
 import cookieConsentRoutes from './cookieConsentRoutes.js';
 import aboutRoutes from './aboutRoutes.js';
 import processRoutes from './processRoutes.js';
+import testimonialRoutes from './testimonialRoutes.js';
 import kioskRoutes from './kioskRoutes.js';
 import productionRoutes from './productionRoutes.js';
 import appointmentRoutes from './appointmentRoutes.js';
@@ -119,6 +120,8 @@ router.use('/cookie-consents', protect, cookieConsentRoutes);
 router.use('/about', protect, aboutRoutes);
 // Home page "Our Process" section: steps and their SVG / image / video
 router.use('/process', protect, processRoutes);
+// Client reviews on the home page, and the review link sent to clients
+router.use('/testimonials', protect, testimonialRoutes);
 router.use('/production', protect, productionRoutes);
 router.use('/appointments', protect, appointmentRoutes);
 

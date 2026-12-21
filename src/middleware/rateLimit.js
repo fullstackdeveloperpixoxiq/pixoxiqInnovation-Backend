@@ -145,3 +145,12 @@ export const idCardLimiter = rateLimit({
   legacyHeaders: false,
   message: { success: false, code: 'rate_limited', message: 'Too many attempts, please try again in 15 minutes' },
 });
+
+// Client reviews sent through the review link (per IP)
+export const reviewLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { success: false, code: 'rate_limited', message: 'Too many reviews sent, please try again in an hour' },
+});

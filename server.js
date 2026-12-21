@@ -67,6 +67,8 @@ const start = async () => {
 
   await connectDB();
   await backfillServiceImages().catch((err) => console.error('[services] image backfill failed:', err.message));
+  const { importOriginalTestimonials } = await import('./src/controllers/testimonialController.js');
+  await importOriginalTestimonials().catch((err) => console.error('[testimonials] import failed:', err.message));
   startAiBackgroundJobs();
   await loadOdooConnection().catch((err) => console.error('[odoo] could not load settings:', err.message));
   startOdooSync();
