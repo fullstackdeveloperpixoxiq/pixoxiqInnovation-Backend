@@ -8,9 +8,9 @@ import { sectionAllows } from '../config/sections.js';
 // Accounts with ticked sections (Settings > Admin users). Superadmins always have full access.
 export const usesPermissions = (admin) => admin.role !== 'superadmin' && Array.isArray(admin.permissions);
 
-const SALES_ALLOWED = [/^\/api\/auth\/me(\/|\?|$)/, /^\/api\/sales-enquiries(\/|\?|$)/];
+const SALES_ALLOWED = [/^\/api\/auth\/me(\/|\?|$)/, /^\/api\/sales-enquiries(\/|\?|$)/, /^\/api\/notifications(\/|\?|$)/];
 // Production managers: their profile, the production (shop floor) API and the production portal (Odoo, read only)
-const PRODUCTION_ALLOWED = [/^\/api\/auth\/me(\/|\?|$)/, /^\/api\/production(\/|\?|$)/, /^\/api\/manufacturing(\/|\?|$)/];
+const PRODUCTION_ALLOWED = [/^\/api\/auth\/me(\/|\?|$)/, /^\/api\/production(\/|\?|$)/, /^\/api\/manufacturing(\/|\?|$)/, /^\/api\/notifications(\/|\?|$)/];
 
 export const protect = asyncHandler(async (req, res, next) => {
   const header = req.headers.authorization || '';
@@ -53,6 +53,9 @@ export const protect = asyncHandler(async (req, res, next) => {
 });
 
 const HR_ROUTES = [
+  // The bell (only job queries and consultations for HR)
+  { method: 'GET', re: /^\/api\/notifications$/ },
+  { method: 'POST', re: /^\/api\/notifications\/seen$/ },
   { method: 'GET', re: /^\/api\/auth\/me$/ },
   { method: 'PATCH', re: /^\/api\/auth\/me(\/password)?$/ },
   { method: '*', re: /^\/api\/ai\/job-queries(\/.*)?$/ },

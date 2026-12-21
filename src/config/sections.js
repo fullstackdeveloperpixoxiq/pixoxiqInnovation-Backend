@@ -51,6 +51,9 @@ const ALWAYS = [
   { method: 'GET', re: /^\/api\/auth\/me$/ },
   { method: 'PATCH', re: /^\/api\/auth\/me(\/password)?$/ },
   { method: 'GET', re: /^\/api\/auth\/sections$/ },
+  // The bell: the controller returns only activity of the account's own sections
+  { method: 'GET', re: /^\/api\/notifications$/ },
+  { method: 'POST', re: /^\/api\/notifications\/seen$/ },
 ];
 
 const matches = (rules, method, path) => rules.some((r) => (!r.method || r.method === method) && r.re.test(path));

@@ -29,6 +29,8 @@ const adminSchema = new mongoose.Schema(
     permissions: { type: [String], default: undefined },
     isActive: { type: Boolean, default: true },
     lastLogin: Date,
+    // Activity up to this time is read in the bell (see notificationController)
+    notificationsSeenAt: Date,
     passwordChangedAt: Date,
   },
   { timestamps: true }

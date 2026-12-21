@@ -8,6 +8,7 @@ import employeeController from '../controllers/employeeController.js';
 import serviceController from '../controllers/serviceController.js';
 import productController from '../controllers/productController.js';
 import { getStats } from '../controllers/dashboardController.js';
+import { listNotifications, markNotificationsSeen } from '../controllers/notificationController.js';
 import { getOdooConfig, getOdooStatus, listOdooJobs, syncOdooNow, testOdooConfig, updateOdooConfig } from '../controllers/odooController.js';
 import { aiAdminLimiter } from '../middleware/rateLimit.js';
 import resourceRouter from './resourceRouter.js';
@@ -50,6 +51,9 @@ router.use('/kiosk', kioskRoutes);
 
 // Admin (JWT protected)
 router.get('/dashboard/stats', protect, getStats);
+// Bell in the admin panel: recent activity the account may see, and its own read state
+router.get('/notifications', protect, listNotifications);
+router.post('/notifications/seen', protect, markNotificationsSeen);
 router.get('/odoo/status', protect, getOdooStatus);
 router.post('/odoo/sync', protect, authorize('superadmin'), syncOdooNow);
 // Odoo connection + Recruitment integration settings (credentials never leave the server)
