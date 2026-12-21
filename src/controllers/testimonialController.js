@@ -171,9 +171,8 @@ export const checkReviewLink = (req, res) => {
 };
 
 export const submitReview = asyncHandler(async (req, res) => {
-  const done = () => res.status(201).json({ success: true, message: 'Thank you! Your review was sent.', data: { received: true } });
-  if (text(req.body?.website)) return done(); // honeypot: bots fill it, people never see it
-
+  // No hidden spam-trap field here: browser autofill can fill it, and a real review would be lost.
+  // The secret link, the rate limit and admin approval already keep spam off the website.
   const data = pick(req.body, [...DETAIL_FIELDS, ...REVIEW_FIELDS]);
   const details = {};
   if (!data.company?.trim()) details.company = 'Please enter your company';
@@ -182,5 +181,5 @@ export const submitReview = asyncHandler(async (req, res) => {
   if (Object.keys(details).length) throw ApiError.badRequest(Object.values(details)[0], details);
 
   await saveWithPhoto(new Testimonial({ ...data, source: 'client', status: 'pending', consentAt: new Date() }), req.file);
-  return done();
+  res.status(201).json({ success: true, message: 'Thank you! Your review was sent.', data: { received: true } });
 });

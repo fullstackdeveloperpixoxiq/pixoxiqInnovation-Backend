@@ -150,7 +150,7 @@ describe('testimonials', () => {
     assert.equal(res.body.data.company, 'Test Company');
   });
 
-  test('invalid reviews are refused and leave no photo; honeypot is ignored', async () => {
+  test('invalid reviews are refused and leave no photo', async () => {
     const files = await StoredFile.countDocuments();
     const total = await Testimonial.countDocuments();
     for (const bad of [{ consent: 'false' }, { rating: '9' }, { rating: '' }, { quote: 'short' }, { email: 'nope' }, { company: ' ' }, { name: '' }]) {
@@ -159,9 +159,15 @@ describe('testimonials', () => {
       assert.ok(res.body.details[Object.keys(bad)[0]], JSON.stringify(res.body));
     }
     assert.equal((await call('POST', link, { auth: null, body: form(REVIEW, Buffer.from('not really an image')) })).status, 400);
-    assert.equal((await call('POST', link, { auth: null, body: form({ ...REVIEW, website: 'spam' }) })).status, 201);
     assert.equal(await StoredFile.countDocuments(), files);
     assert.equal(await Testimonial.countDocuments(), total);
+  });
+
+  test('a review is never dropped when the browser fills an extra field', async () => {
+    assert.equal((await call('POST', link, { auth: null, body: form({ ...REVIEW, name: 'Autofill Client', website: 'https://example.com' }) })).status, 201);
+    const saved = await Testimonial.findOne({ name: 'Autofill Client' });
+    assert.equal(saved?.status, 'pending');
+    await saved.deleteOne();
   });
 
   test('admin adds, edits and deletes; deleting removes the photo', async () => {
@@ -183,7 +189,7 @@ describe('testimonials', () => {
     assert.equal((await call('POST', link, { auth: null, body: form(REVIEW) })).status, 404);
     const next = `/public/review/${fresh.split('/review/')[1]}`;
     const codes = [];
-    for (let i = 0; i < 11; i += 1) codes.push((await call('POST', next, { auth: null, from: '10.99.0.1', body: form({ ...REVIEW, website: 'x' }) })).status);
+    for (let i = 0; i < 11; i += 1) codes.push((await call('POST', next, { auth: null, from: '10.99.0.1', body: form(REVIEW) })).status);
     assert.equal(codes[9], 201);
     assert.equal(codes[10], 429);
   });
