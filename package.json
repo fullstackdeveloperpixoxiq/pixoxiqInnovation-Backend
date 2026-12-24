@@ -9,10 +9,11 @@
     "dev": "node --watch server.js",
     "seed": "node src/seed/seed.js",
     "seed:fresh": "node src/seed/seed.js --fresh",
+    "sandbox": "node sandbox/start.js",
     "test": "node --test --test-concurrency=1 test/"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20.9"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -26,6 +27,8 @@
     "mongoose": "^8.8.1",
     "morgan": "^1.10.0",
     "multer": "^2.5.0",
+    "onnxruntime-node": "^1.31.1",
+    "sharp": "^0.35.6",
     "unpdf": "^2.2.1"
   }
 }

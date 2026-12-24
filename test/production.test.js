@@ -269,7 +269,7 @@ describe('quantity submission and Odoo attribution', () => {
 
   test('invalid quantities are refused', async () => {
     const s = await session('EMP001');
-    for (const qty of ['0', '-3', 'abc', '1.2345', '', '1e3', '10001']) {
+    for (const qty of ['-3', 'abc', '1.2345', '', '1e3', '10001']) {
       const r = await submit(s, 67, qty);
       assert.equal(r.status, 400, `accepted ${qty}`);
     }

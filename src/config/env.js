@@ -72,6 +72,16 @@ const env = {
   production: {
     timeZone: process.env.PRODUCTION_TIME_ZONE || 'Asia/Kolkata',
   },
+  // Kiosk face login. Raising a value makes sign-in stricter. Chosen on the public LFW benchmark
+  // (28 enrolled people): no stranger accepted, about 94% of enrolled people recognised first time.
+  face: {
+    threshold: Number(process.env.FACE_MATCH_THRESHOLD) || 0.5,
+    // The best match must beat the second best by this much
+    margin: Number(process.env.FACE_MATCH_MARGIN) || 0.1,
+    liveness: Number(process.env.FACE_LIVENESS_THRESHOLD) || 0.7,
+    // While Odoo is unreachable, accept employees it confirmed at most this long ago
+    odooGraceMinutes: Number(process.env.FACE_ODOO_GRACE_MINUTES) || 60,
+  },
   // Website enquiry form: submissions per IP per 10 minutes, per email per hour, and the
   // minimum seconds between opening the form and submitting it (bot check)
   enquiry: {

@@ -22,5 +22,10 @@ router.delete('/devices/:id', c.deleteDevice);
 router.get('/settings', c.getSettings);
 router.put('/settings', c.updateSettings);
 router.get('/audit', c.listAudit);
+router.get('/monitor', c.getMonitor);
+router.get('/monitor/count', c.getAlertCount);
+router.get('/monitor/history', c.getAlertHistory);
+router.get('/monitor/managers', c.listManagers);
+router.post('/monitor/run', c.checkNow);
 
 export default router;

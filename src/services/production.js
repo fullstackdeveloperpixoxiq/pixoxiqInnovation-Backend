@@ -118,7 +118,7 @@ export const openWorkorders = async () => {
     // Assigned employees win; otherwise the work center's "employees with access"; an empty list
     // means every employee may work there
     const allowed = assigned.length ? assigned : centerAllowed;
-    return { ...toTask(w), allowedEmployeeIds: allowed, allEmployees: allowed.length === 0 };
+    return { ...toTask(w), assignedEmployeeIds: assigned, allowedEmployeeIds: allowed, allEmployees: allowed.length === 0 };
   });
 };
 

@@ -26,6 +26,7 @@ import cookieConsentRoutes from './cookieConsentRoutes.js';
 import aboutRoutes from './aboutRoutes.js';
 import kioskRoutes from './kioskRoutes.js';
 import productionRoutes from './productionRoutes.js';
+import faceAccessRoutes from './faceAccessRoutes.js';
 import appointmentRoutes from './appointmentRoutes.js';
 
 const router = Router();
@@ -93,6 +94,7 @@ router.use('/newsletter', protect, newsletterRoutes);
 router.use('/cookie-consents', protect, cookieConsentRoutes);
 router.use('/about', protect, aboutRoutes);
 router.use('/production', protect, productionRoutes);
+router.use('/face-access', protect, faceAccessRoutes);
 router.use('/appointments', protect, appointmentRoutes);
 
 export default router;

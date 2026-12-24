@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import ProductionEntry from '../models/ProductionEntry.js';
 import ProductionSettings from '../models/ProductionSettings.js';
 import ApiError from '../utils/ApiError.js';
+import { resolveForEntry } from './productionMonitor.js';
 import { audit, newProductionReference, reportedTotals, slotOf, syncEntry, tasksForEmployee } from './production.js';
 
 // Creating an hourly report: the same checks for kiosk employees and for managers entering a
@@ -27,12 +28,11 @@ export const loadTasks = async (odooEmployeeId) => {
 };
 export const clearTaskCache = () => taskCache.clear();
 
-/** Quantity as entered: positive, at most 3 decimals, within the configured maximum */
+/** Quantity as entered: 0 (worked on it, nothing finished) or more, at most 3 decimals, within the configured maximum */
 export const parseQuantity = (raw, max) => {
   const text = String(raw ?? '').trim();
   if (!/^\d{1,7}(\.\d{1,3})?$/.test(text)) throw ApiError.badRequest('Enter a quantity using numbers only (up to 3 decimals)', { quantity: 'Invalid quantity' });
   const qty = Number(text);
-  if (!(qty > 0)) throw ApiError.badRequest('The quantity must be more than 0', { quantity: 'Must be more than 0' });
   if (qty > max) throw ApiError.badRequest(`The quantity cannot be more than ${max} in one report`, { quantity: `At most ${max}` });
   return qty;
 };
@@ -167,6 +167,7 @@ export const createEntry = async ({ employee, workorderId, quantity: rawQty, sou
   if (entry.$duplicate) return { entry, duplicate: true, sync: null };
 
   await audit({ action: 'submit', outcome: 'ok', entry: entry._id, employee: employee._id, device, admin, detail: `${quantity} on WO ${woId}${source === 'manager' ? ` by manager: ${reason}` : ''}${stale ? ' (task list from cache: Odoo unreachable)' : ''}`.slice(0, 500), ip });
+  await resolveForEntry(entry);
   const sync = await syncEntry(entry._id, { trigger: source === 'manager' ? 'manual' : 'submit', admin });
   const fresh = await ProductionEntry.findById(entry._id);
   return { entry: fresh, duplicate: false, sync };

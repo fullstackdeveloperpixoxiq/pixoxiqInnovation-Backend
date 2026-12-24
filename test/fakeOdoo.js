@@ -48,6 +48,7 @@ export const createFakeOdoo = ({ apiKey, db }) => {
       { id: 71, name: 'Assembly (assigned)', production_id: [43, 'WH/MO/00043'], workcenter_id: [3, 'Assembly Line 1'], operation_id: [11, 'Assemble PCB'], product_id: [900, 'Smart Scale'], state: 'ready', qty_production: 20, qty_produced: 0, qty_remaining: 20, product_uom_id: [1, 'Units'], employee_assigned_ids: [502], date_start: false },
       { id: 60, name: 'Old', production_id: [30, 'WH/MO/00030'], workcenter_id: [3, 'Assembly Line 1'], operation_id: false, product_id: [900, 'Smart Scale'], state: 'done', qty_production: 10, qty_produced: 10, qty_remaining: 0, product_uom_id: [1, 'Units'], employee_assigned_ids: [], date_start: false },
     ],
+    hrAttendances: [],
     productivity: [],
     losses: [
       { id: 1, name: 'Material Availability', loss_type: 'availability' },
@@ -91,7 +92,7 @@ export const createFakeOdoo = ({ apiKey, db }) => {
       // Odoo 19 crm.lead (no `mobile` field any more)
       'crm.lead': ['name', 'contact_name', 'partner_name', 'email_from', 'phone', 'country_id', 'city', 'description', 'type', 'source_id', 'tag_ids', 'user_id', 'active'],
       'res.country': ['name', 'code'],
-      'hr.employee': ['name', 'barcode', 'pin', 'department_id', 'job_title', 'active', 'user_id'],
+      'hr.employee': ['name', 'barcode', 'pin', 'department_id', 'job_title', 'active', 'user_id', 'image_1920', 'image_128', 'write_date'],
       'mrp.workorder': ['name', 'production_id', 'workcenter_id', 'operation_id', 'product_id', 'state', 'qty_production', 'qty_produced', 'qty_producing', 'qty_remaining', 'product_uom_id', 'employee_ids', 'employee_assigned_ids', 'connected_employee_ids', 'date_start', 'time_ids'],
       'mrp.workcenter': ['name', 'code', 'employee_ids', 'company_id'],
       'mrp.workcenter.productivity': ['workorder_id', 'workcenter_id', 'employee_id', 'user_id', 'loss_id', 'loss_type', 'date_start', 'date_end', 'duration', 'description', 'company_id'],
@@ -111,6 +112,7 @@ export const createFakeOdoo = ({ apiKey, db }) => {
     if (op === 'in') return Array.isArray(v) ? v.some((x) => value.includes(idOf(x))) : value.includes(v);
     if (op === 'ilike') return String(v || '').toLowerCase().includes(String(value).toLowerCase());
     if (op === '<') return v !== false && v != null && v < value;
+    if (op === '>=') return v !== false && v != null && v >= value;
     if (op === '>') return v !== false && v != null && v > value;
     throw new Error(`fake odoo: unsupported operator ${op}`);
   };
@@ -131,6 +133,7 @@ export const createFakeOdoo = ({ apiKey, db }) => {
 
   const table = (model) => ({ 'hr.applicant': state.applicants, 'hr.job': state.jobs, 'ir.attachment': state.attachments, 'utm.source': state.sources, 'crm.lead': state.leads, 'res.country': state.countries,
       'hr.employee': state.employees,
+      'hr.attendance': state.hrAttendances,
       'mrp.workorder': state.workorders,
       'mrp.workcenter': state.workcenters,
       'mrp.workcenter.productivity': state.productivity,

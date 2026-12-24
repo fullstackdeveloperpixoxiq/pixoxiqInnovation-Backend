@@ -4,6 +4,7 @@ import app from './src/app.js';
 import { startAiBackgroundJobs } from './src/ai/maintenance.js';
 import { startOdooSync } from './src/services/odooSync.js';
 import { startAppointmentSync } from './src/services/appointments.js';
+import { startProductionMonitor } from './src/services/productionMonitor.js';
 import { loadOdooConnection } from './src/services/odoo.js';
 import { startRecruitmentSync } from './src/services/recruitmentSync.js';
 import { emailStatus } from './src/services/emailService.js';
@@ -28,6 +29,7 @@ const start = async () => {
   await loadOdooConnection().catch((err) => console.error('[odoo] could not load settings:', err.message));
   startOdooSync();
   startAppointmentSync();
+  startProductionMonitor();
   startRecruitmentSync();
 
   const shutdown = (signal) => {

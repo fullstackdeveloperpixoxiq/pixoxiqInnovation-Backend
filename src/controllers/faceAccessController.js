@@ -1,0 +1,152 @@
+import mongoose from 'mongoose';
+import { isEncryptionConfigured } from '../ai/crypto.js';
+import { sniffImageType } from '../middleware/upload.js';
+import ProductionAudit from '../models/ProductionAudit.js';
+import ProductionEmployee from '../models/ProductionEmployee.js';
+import ProductionSettings from '../models/ProductionSettings.js';
+import { deleteProfile, endSessions, enrollProfile, findLookalikes, getProfile, listProfiles, refreshAllProfiles, refreshProfile, setProfileEnabled } from '../services/faceLogin.js';
+import { isOdooEnabled, odooCall, odooRecordUrl } from '../services/odoo.js';
+import { audit, safeError, syncEmployeesFromOdoo } from '../services/production.js';
+import ApiError from '../utils/ApiError.js';
+import asyncHandler from '../utils/asyncHandler.js';
+
+// HR: who may sign in to the production kiosk with their face. The list shows HR the small
+// Odoo photos (display only, not stored); templates are never returned.
+
+const findEmployee = async (id) => {
+  const employee = mongoose.isValidObjectId(id) && (await ProductionEmployee.findById(id));
+  if (!employee) throw ApiError.notFound('Employee not found');
+  return employee;
+};
+
+const STATUS_TEXT = {
+  ready: 'Face login is ready',
+  no_photo: 'there is no usable photo in Odoo',
+  no_face: 'no face was found in the Odoo photo',
+  multiple_faces: 'the Odoo photo shows more than one face',
+  low_quality: 'the face in the Odoo photo is too small or turned away',
+  inactive: 'the employee is archived in Odoo',
+};
+
+// Odoo problems become a clear message, not a server error
+const fromOdoo = async (work) => {
+  if (!isOdooEnabled()) throw new ApiError(409, 'Odoo is not configured');
+  try {
+    return await work();
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    throw new ApiError(502, `Could not read the employee from Odoo: ${safeError(err)}`);
+  }
+};
+
+const send = (res, profile) => {
+  const status = profile?.status || 'inactive';
+  res.json({ success: true, message: status === 'ready' ? STATUS_TEXT.ready : `Not ready: ${STATUS_TEXT[status] || status}`, data: { status } });
+};
+
+// Odoo id -> small photo as a data URL. Odoo's drawn placeholders (SVG) are not photos and are left out.
+const readPhotos = async () => {
+  const rows = await odooCall('hr.employee', 'search_read', { domain: [['image_1920', '!=', false]], fields: ['image_128'] });
+  const photos = new Map();
+  for (const { id, image_128: image } of rows) {
+    const type = image && sniffImageType(Buffer.from(image, 'base64'));
+    if (type) photos.set(id, `data:${type};base64,${image}`);
+  }
+  return photos;
+};
+
+export const listFaceAccess = asyncHandler(async (req, res) => {
+  const [employees, settings, profiles, photos] = await Promise.all([
+    ProductionEmployee.find({}).sort('name').lean(),
+    ProductionSettings.get(),
+    listProfiles(),
+    readPhotos().catch(() => null),
+  ]);
+  const byId = new Map(profiles.map((p) => [p.odooEmployeeId, p]));
+  const lookalikes = findLookalikes(profiles);
+  const names = new Map(employees.map((e) => [e.odooEmployeeId, e.name]));
+  res.set('Cache-Control', 'no-store');
+  res.json({
+    success: true,
+    data: {
+      configured: isEncryptionConfigured(),
+      turnedOn: settings.faceLogin,
+      odooReachable: Boolean(photos),
+      employees: employees.map((e) => {
+        const p = byId.get(e.odooEmployeeId);
+        return {
+          id: String(e._id),
+          name: e.name,
+          badge: e.badge,
+          department: e.department,
+          odooActive: e.odooActive,
+          kioskEnabled: e.kioskEnabled,
+          hasPhoto: photos ? photos.has(e.odooEmployeeId) : null,
+          photo: photos?.get(e.odooEmployeeId) || null,
+          odooUrl: odooRecordUrl('hr.employee', e.odooEmployeeId),
+          consentAt: p?.consentAt || null,
+          consentBy: p?.consentBy || '',
+          consentNote: p?.consentNote || '',
+          status: p?.status || 'not_enrolled',
+          enabled: Boolean(p?.consentAt && p.enabled),
+          enrolledAt: p?.enrolledAt || null,
+          checkedAt: p?.checkedAt || null,
+          looksLike: names.get(lookalikes.get(e.odooEmployeeId)) || null,
+        };
+      }),
+    },
+  });
+});
+
+export const enroll = asyncHandler(async (req, res) => {
+  const employee = await findEmployee(req.params.id);
+  if (!employee.odooActive) throw ApiError.badRequest('This employee is archived in Odoo');
+  if (req.body.consent !== true) throw ApiError.badRequest('Record the employee’s consent first', { consent: 'Required' });
+  const note = String(req.body.note || '').trim().slice(0, 300);
+  if (note.length < 5) throw ApiError.badRequest('Say where the signed consent is kept', { note: 'Required' });
+  // Recorded before any photo is read
+  await audit({ action: 'face_consent', employee: employee._id, admin: req.admin._id, detail: note, ip: req.ip });
+  if (!employee.kioskEnabled) {
+    await ProductionEmployee.updateOne({ _id: employee._id }, { $set: { kioskEnabled: true } });
+    await audit({ action: 'employee_update', employee: employee._id, admin: req.admin._id, detail: 'kiosk enabled (face login enrolment)', ip: req.ip });
+  }
+  send(res, await fromOdoo(() => enrollProfile(employee.odooEmployeeId, { by: req.admin.name, note })));
+});
+
+export const refreshOne = asyncHandler(async (req, res) => {
+  const employee = await findEmployee(req.params.id);
+  const profile = await getProfile(employee.odooEmployeeId);
+  if (!profile?.consentAt) throw ApiError.badRequest('Record the employee’s consent first');
+  const updated = await fromOdoo(() => refreshProfile(profile, { force: true }));
+  await audit({ action: 'face_refresh', employee: employee._id, admin: req.admin._id, outcome: updated?.status || 'inactive', ip: req.ip });
+  send(res, updated);
+});
+
+export const refreshAll = asyncHandler(async (req, res) => {
+  const { employees } = await fromOdoo(syncEmployeesFromOdoo);
+  const faces = await refreshAllProfiles();
+  await audit({ action: 'face_refresh', admin: req.admin._id, detail: `${faces.checked} checked, ${faces.failed} failed`, ip: req.ip });
+  res.json({ success: true, message: `${employees} employee(s) loaded, ${faces.checked} face profile(s) checked${faces.failed ? `, ${faces.failed} failed` : ''}`, data: faces });
+});
+
+export const setEnabled = asyncHandler(async (req, res) => {
+  if (typeof req.body.enabled !== 'boolean') throw ApiError.badRequest('Nothing to change');
+  const employee = await findEmployee(req.params.id);
+  if (!(await setProfileEnabled(employee.odooEmployeeId, req.body.enabled))) throw ApiError.badRequest('Record the employee’s consent first');
+  if (!req.body.enabled) await endSessions(employee.odooEmployeeId);
+  await audit({ action: req.body.enabled ? 'face_enable' : 'face_disable', employee: employee._id, admin: req.admin._id, ip: req.ip });
+  res.json({ success: true, message: req.body.enabled ? 'Face login turned on' : 'Face login turned off' });
+});
+
+export const withdrawConsent = asyncHandler(async (req, res) => {
+  const employee = await findEmployee(req.params.id);
+  if (!(await deleteProfile(employee.odooEmployeeId))) throw ApiError.notFound('This employee has no face data');
+  await endSessions(employee.odooEmployeeId);
+  await audit({ action: 'face_delete', employee: employee._id, admin: req.admin._id, ip: req.ip });
+  res.json({ success: true, message: 'Consent withdrawn and face data deleted' });
+});
+
+export const listEvents = asyncHandler(async (req, res) => {
+  const items = await ProductionAudit.find({ action: /^face_/ }).sort('-createdAt').limit(100).populate('employee', 'name').populate('admin', 'name').populate('device', 'name');
+  res.json({ success: true, data: items });
+});

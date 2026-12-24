@@ -8,6 +8,7 @@ import { isOdooEnabled, odooCall, odooFields } from './odoo.js';
 import { pullStatuses } from './odooStatus.js';
 import { syncEnquiry, queueEnquirySync, retryPendingEnquiries } from './enquirySync.js';
 import { retryPendingProduction } from './production.js';
+import { refreshAllProfiles } from './faceLogin.js';
 
 // Website <-> Odoo sync:
 //  - Vacancies: published jobs in Odoo Recruitment (hr.job) are copied into the website's vacancies
@@ -331,6 +332,7 @@ export const runOdooSync = async () => {
   });
   const retried = await retryPending();
   retried.production = await retryPendingProduction().catch((err) => ({ error: err.message }));
+  retried.faces = await refreshAllProfiles().catch((err) => ({ error: err.message }));
   await linkMissingJobs().catch((err) => console.error('[odoo] job linking failed:', err.message));
   const statuses = await pullStatuses().catch((err) => {
     console.error('[odoo] status sync failed:', err.message);

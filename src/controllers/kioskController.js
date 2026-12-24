@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import mongoose from 'mongoose';
 import KioskDevice from '../models/KioskDevice.js';
 import KioskSession from '../models/KioskSession.js';
 import ProductionEmployee from '../models/ProductionEmployee.js';
@@ -9,6 +10,9 @@ import asyncHandler from '../utils/asyncHandler.js';
 import { audit, reportedTotals, slotOf } from '../services/production.js';
 import { createEntry, kioskView, loadTasks } from '../services/productionEntries.js';
 import { validIdempotencyKey } from '../services/enquiryValidation.js';
+import { createChallenge, recognizeEmployee } from '../services/faceLogin.js';
+import { finishAnnouncement, nextAnnouncement, runMonitorIfDue } from '../services/productionMonitor.js';
+import { isEncryptionConfigured } from '../ai/crypto.js';
 
 // Shop floor kiosk (tablet) API. Every call needs a registered device token; everything after
 // sign-in needs the employee's kiosk session too.
@@ -71,8 +75,46 @@ export const requireKioskSession = asyncHandler(async (req, res, next) => {
 
 // ---------- Handlers ----------
 
+const faceLoginOn = (req) => req.kioskSettings.faceLogin && isEncryptionConfigured();
+
+// Shared by PIN and face sign-in
+const startSession = async (req, res, employee, detail) => {
+  // One active session per device: signing in ends the previous employee's session on this tablet
+  await KioskSession.updateMany({ device: req.device._id, endedAt: null }, { $set: { endedAt: new Date() } });
+  const token = crypto.randomBytes(32).toString('base64url');
+  const now = Date.now();
+  await KioskSession.create({
+    tokenHash: sha256(token),
+    employee: employee._id,
+    device: req.device._id,
+    idleUntil: new Date(now + req.kioskSettings.idleMinutes * 60 * 1000),
+    expiresAt: new Date(now + SESSION_MAX_MINUTES * 60 * 1000),
+  });
+  await ProductionEmployee.updateOne({ _id: employee._id }, { $set: { failedPins: 0, lockedUntil: null, lastLoginAt: new Date() } });
+  await audit({ device: req.device._id, ip: req.ip, action: 'login', employee: employee._id, detail });
+  res.set('Cache-Control', 'no-store');
+  res.json({
+    success: true,
+    data: { sessionToken: token, employee: { name: employee.name, firstName: employee.name.split(/\s+/)[0] }, idleSeconds: req.kioskSettings.idleMinutes * 60 },
+  });
+};
+
 export const getDevice = asyncHandler(async (req, res) => {
-  res.json({ success: true, data: { name: req.device.name, requirePin: req.kioskSettings.requirePin, idleSeconds: req.kioskSettings.idleMinutes * 60 } });
+  res.json({ success: true, data: { name: req.device.name, requirePin: req.kioskSettings.requirePin, faceLogin: faceLoginOn(req), voiceAlerts: req.kioskSettings.monitor.enabled && req.kioskSettings.voice.enabled, idleSeconds: req.kioskSettings.idleMinutes * 60 } });
+  // A kiosk was opened: refresh attendance and assignments, without making the tablet wait
+  runMonitorIfDue(60 * 1000).catch((err) => console.error('[monitor] failed:', err.message));
+});
+
+// Spoken reminders: the tablet asks for the next one while nobody is using it
+export const takeAnnouncement = asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ success: true, data: await nextAnnouncement(req.device._id) });
+});
+
+export const reportAnnouncement = asyncHandler(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) throw ApiError.notFound('Announcement not found');
+  const accepted = await finishAnnouncement(req.device._id, req.params.id, req.body);
+  res.json({ success: true, data: { accepted } });
 });
 
 const WRONG = 'Employee ID or PIN is not correct';
@@ -114,23 +156,18 @@ export const identify = asyncHandler(async (req, res) => {
     }
   }
 
-  // One active session per device: signing in ends the previous employee's session on this tablet
-  await KioskSession.updateMany({ device: req.device._id, endedAt: null }, { $set: { endedAt: new Date() } });
-  const token = crypto.randomBytes(32).toString('base64url');
-  const now = Date.now();
-  await KioskSession.create({
-    tokenHash: sha256(token),
-    employee: employee._id,
-    device: req.device._id,
-    idleUntil: new Date(now + req.kioskSettings.idleMinutes * 60 * 1000),
-    expiresAt: new Date(now + SESSION_MAX_MINUTES * 60 * 1000),
-  });
-  await ProductionEmployee.updateOne({ _id: employee._id }, { $set: { failedPins: 0, lockedUntil: null, lastLoginAt: new Date() } });
-  await audit({ ...base, action: 'login', employee: employee._id });
-  res.json({
-    success: true,
-    data: { sessionToken: token, employee: { name: employee.name, firstName: employee.name.split(/\s+/)[0] }, idleSeconds: req.kioskSettings.idleMinutes * 60 },
-  });
+  await startSession(req, res, employee, 'PIN');
+});
+
+export const faceChallenge = asyncHandler(async (req, res) => {
+  if (!faceLoginOn(req)) throw new ApiError(503, 'Face login is turned off. Please use your employee ID and PIN.');
+  res.json({ success: true, data: await createChallenge(req.device._id) });
+});
+
+export const faceIdentify = asyncHandler(async (req, res) => {
+  if (!faceLoginOn(req)) throw new ApiError(503, 'Face login is turned off. Please use your employee ID and PIN.');
+  const { employee, score } = await recognizeEmployee({ deviceId: req.device._id, challengeId: req.body.challengeId, frames: req.body.frames, ip: req.ip });
+  await startSession(req, res, employee, `face (match ${score.toFixed(2)})`);
 });
 
 export const logout = asyncHandler(async (req, res) => {

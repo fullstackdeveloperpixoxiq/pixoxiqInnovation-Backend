@@ -11,6 +11,7 @@ import asyncHandler from '../utils/asyncHandler.js';
 import { isOdooEnabled, odooRecordUrl } from '../services/odoo.js';
 import { audit, openWorkorders, reportedTotals, slotOf, syncEmployeesFromOdoo, syncEntry, safeError } from '../services/production.js';
 import { createEntry } from '../services/productionEntries.js';
+import { alertHistory, listOdooManagers, monitorView, openAlertCount, runMonitor } from '../services/productionMonitor.js';
 import { hashPin, sha256 } from './kioskController.js';
 
 // Production manager API (roles: superadmin, admin, production).
@@ -307,17 +308,73 @@ export const getSettings = asyncHandler(async (req, res) => {
   res.json({ success: true, data: await ProductionSettings.get() });
 });
 
+// "HH:MM" shifts of one factory: at most 4, unique names, no overlap (a report belongs to one shift)
+const checkShifts = (shifts) => {
+  const bad = (msg) => ApiError.badRequest(msg, { shifts: msg });
+  if (!Array.isArray(shifts) || !shifts.length || shifts.length > 4) throw bad('Enter 1 to 4 shifts');
+  const taken = new Set();
+  const names = new Set();
+  for (const s of shifts) {
+    if (!/^\d{2}:\d{2}$/.test(s?.start) || !/^\d{2}:\d{2}$/.test(s?.end)) throw bad('Enter a start and end time for every shift');
+    names.add(String(s.name || '').trim().toLowerCase());
+    const [from, to] = [s.start, s.end].map((t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3)));
+    for (let m = from; m < (to <= from ? to + 1440 : to); m += 1) {
+      if (taken.has(m % 1440)) throw bad('Shifts cannot overlap');
+      taken.add(m % 1440);
+    }
+  }
+  if (names.size < shifts.length || names.has('')) throw bad('Give every shift its own name');
+};
+const MONITOR_KEYS = ['enabled', 'intervalMinutes', 'graceMinutes', 'shifts', 'managerUserIds'];
+const VOICE_KEYS = ['enabled', 'volume', 'lang', 'template', 'repeatMinutes', 'maxRepeats'];
+
 export const updateSettings = asyncHandler(async (req, res) => {
   const settings = await ProductionSettings.get();
   const b = req.body;
   if (typeof b.enabled === 'boolean') settings.enabled = b.enabled;
   if (typeof b.requirePin === 'boolean') settings.requirePin = b.requirePin;
+  if (typeof b.faceLogin === 'boolean') settings.faceLogin = b.faceLogin;
   if (b.idleMinutes !== undefined) settings.idleMinutes = Number(b.idleMinutes);
   if (b.maxQuantityPerEntry !== undefined) settings.maxQuantityPerEntry = Number(b.maxQuantityPerEntry);
   if (b.timeMode !== undefined) settings.timeMode = b.timeMode;
+  if (b.monitor?.shifts !== undefined) checkShifts(b.monitor.shifts);
+  for (const k of MONITOR_KEYS) if (b.monitor?.[k] !== undefined) settings.monitor[k] = b.monitor[k];
+  for (const k of VOICE_KEYS) if (b.voice?.[k] !== undefined) settings.voice[k] = b.voice[k];
   await settings.save();
-  await audit({ action: 'settings_update', admin: req.admin._id, detail: JSON.stringify({ enabled: settings.enabled, requirePin: settings.requirePin, idleMinutes: settings.idleMinutes, timeMode: settings.timeMode }) });
+  await audit({ action: 'settings_update', admin: req.admin._id, detail: JSON.stringify({ enabled: settings.enabled, requirePin: settings.requirePin, faceLogin: settings.faceLogin, idleMinutes: settings.idleMinutes, timeMode: settings.timeMode, monitor: settings.monitor, voice: settings.voice }).slice(0, 500) });
   res.json({ success: true, message: 'Settings saved', data: settings });
+});
+
+// ---------- Monitoring ----------
+
+export const getMonitor = asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ success: true, data: await monitorView(DAY.test(req.query.day || '') ? req.query.day : '') });
+});
+
+export const getAlertCount = asyncHandler(async (req, res) => {
+  res.json({ success: true, data: { open: await openAlertCount() } });
+});
+
+export const getAlertHistory = asyncHandler(async (req, res) => {
+  res.json({ success: true, data: await alertHistory() });
+});
+
+export const checkNow = asyncHandler(async (req, res) => {
+  const result = await runMonitor();
+  if (result.busy) throw new ApiError(409, 'A check is running right now');
+  if (!result.ok) throw new ApiError(502, `Could not check: ${result.error}`);
+  res.json({ success: true, message: 'Checked with Odoo' });
+});
+
+export const listManagers = asyncHandler(async (req, res) => {
+  if (!isOdooEnabled()) throw new ApiError(409, 'Odoo is not configured');
+  try {
+    const users = await listOdooManagers();
+    res.json({ success: true, data: users.map(({ id, name, email }) => ({ id, name, hasEmail: Boolean(email) })) });
+  } catch (err) {
+    throw new ApiError(502, `Odoo: ${safeError(err)}`);
+  }
 });
 
 export const listAudit = asyncHandler(async (req, res) => {

@@ -44,6 +44,8 @@ const HR_ROUTES = [
   { method: '*', re: /^\/api\/ai\/job-queries(\/.*)?$/ },
   // Consultation bookings (HR manages them; actions checked again in appointmentRoutes)
   { method: '*', re: /^\/api\/appointments(\/.*)?$/ },
+  // Kiosk face login: consent and enrolment (checked again in faceAccessRoutes)
+  { method: '*', re: /^\/api\/face-access(\/.*)?$/ },
   // Vacancy names for the Job Queries filter (read only)
   { method: 'GET', re: /^\/api\/vacancies\/?$/ },
 ];
