@@ -2,6 +2,7 @@
 // pictures of real people. looks: { ravi: 1 } or a mix such as { ravi: 1, meera: 1 }.
 const PEOPLE = ['ravi', 'meera', 'arjun', 'stranger'];
 export const MODEL_VERSION = 'fake';
+export const loadModels = async () => [];
 export const photo = (...faces) => Buffer.from(JSON.stringify({ faces: faces.map((f) => ({ width: 200, turn: 0, live: 0.99, ...f })) })).toString('base64');
 export const decodeImage = async (buffer) => {
   try {

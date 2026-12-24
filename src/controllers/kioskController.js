@@ -10,6 +10,7 @@ import asyncHandler from '../utils/asyncHandler.js';
 import { audit, reportedTotals, slotOf } from '../services/production.js';
 import { createEntry, kioskView, loadTasks } from '../services/productionEntries.js';
 import { validIdempotencyKey } from '../services/enquiryValidation.js';
+import { loadModels } from '../face/engine.js';
 import { createChallenge, recognizeEmployee } from '../services/faceLogin.js';
 import { finishAnnouncement, nextAnnouncement, runMonitorIfDue } from '../services/productionMonitor.js';
 import { encryptSecret, isEncryptionConfigured } from '../ai/crypto.js';
@@ -103,6 +104,7 @@ const startSession = async (req, res, employee, detail) => {
 
 export const getDevice = asyncHandler(async (req, res) => {
   res.json({ success: true, data: { name: req.device.name, requirePin: req.kioskSettings.requirePin, faceLogin: faceLoginOn(req), voiceAlerts: req.kioskSettings.monitor.enabled && req.kioskSettings.voice.enabled, idleSeconds: req.kioskSettings.idleMinutes * 60 } });
+  if (faceLoginOn(req)) loadModels().catch((err) => console.error('[face] models not loaded:', err.message));
   // A kiosk was opened: refresh attendance and assignments, without making the tablet wait
   runMonitorIfDue(60 * 1000).catch((err) => console.error('[monitor] failed:', err.message));
 });

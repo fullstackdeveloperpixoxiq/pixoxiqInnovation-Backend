@@ -18,7 +18,8 @@ const MAX_SIDE = 1280;
 const sessions = new Map();
 const model = (file) => {
   if (!sessions.has(file)) {
-    const loading = ort.InferenceSession.create(path.join(DIR, file), { intraOpNumThreads: 2, logSeverityLevel: 3 });
+    // No spinning: waiting threads would use up the CPU share of a small server
+    const loading = ort.InferenceSession.create(path.join(DIR, file), { intraOpNumThreads: 2, extra: { session: { intra_op: { allow_spinning: '0' } } }, logSeverityLevel: 3 });
     loading.catch(() => sessions.delete(file));
     sessions.set(file, loading);
   }
@@ -28,6 +29,9 @@ const model = (file) => {
 // Only real photo formats: Odoo stores a generated SVG when an employee has no photograph
 const isPhoto = (b) =>
   (b[0] === 0xff && b[1] === 0xd8) || b.subarray(0, 4).toString('latin1') === '\x89PNG' || (b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP');
+
+/** Loads the models ahead of the first sign-in, which would otherwise wait for them */
+export const loadModels = () => Promise.all(['yunet.onnx', 'sface.onnx', 'minifasnet_v2.onnx', 'minifasnet_v1se.onnx'].map(model));
 
 /** JPEG / PNG / WebP bytes -> { data (RGB), width, height }, or null when it is not a readable photo */
 export const decodeImage = async (buffer) => {
@@ -46,25 +50,29 @@ export const decodeImage = async (buffer) => {
   }
 };
 
-// Samples `img` at (x, y) = map(u, v) for each output pixel; outside the image is black
+// Samples `img` at (x, y) = map(u, v) for each output pixel; outside the image is black.
+// Runs over a million times per picture: no arrays inside the loops, they made sign-in take seconds.
 const warp = (img, width, height, map, { bgr }) => {
   const out = new Float32Array(3 * width * height);
   const area = width * height;
+  const { data, width: cols, height: rows } = img;
   for (let v = 0; v < height; v += 1) {
     for (let u = 0; u < width; u += 1) {
       const [x, y] = map(u, v);
       const x0 = Math.floor(x);
       const y0 = Math.floor(y);
+      const left = x0 >= 0 && x0 < cols;
+      const right = x0 + 1 >= 0 && x0 + 1 < cols;
+      const top = y0 >= 0 && y0 < rows;
+      const bottom = y0 + 1 >= 0 && y0 + 1 < rows;
+      const at = (y0 * cols + x0) * 3;
+      const below = at + cols * 3;
       for (let c = 0; c < 3; c += 1) {
         let sum = 0;
-        for (const [px, py, w] of [
-          [x0, y0, (x0 + 1 - x) * (y0 + 1 - y)],
-          [x0 + 1, y0, (x - x0) * (y0 + 1 - y)],
-          [x0, y0 + 1, (x0 + 1 - x) * (y - y0)],
-          [x0 + 1, y0 + 1, (x - x0) * (y - y0)],
-        ]) {
-          if (px >= 0 && py >= 0 && px < img.width && py < img.height) sum += w * img.data[(py * img.width + px) * 3 + c];
-        }
+        if (left && top) sum += (x0 + 1 - x) * (y0 + 1 - y) * data[at + c];
+        if (right && top) sum += (x - x0) * (y0 + 1 - y) * data[at + 3 + c];
+        if (left && bottom) sum += (x0 + 1 - x) * (y - y0) * data[below + c];
+        if (right && bottom) sum += (x - x0) * (y - y0) * data[below + 3 + c];
         out[(bgr ? 2 - c : c) * area + v * width + u] = sum;
       }
     }
