@@ -12,7 +12,7 @@ import { createEntry, kioskView, loadTasks } from '../services/productionEntries
 import { validIdempotencyKey } from '../services/enquiryValidation.js';
 import { createChallenge, recognizeEmployee } from '../services/faceLogin.js';
 import { finishAnnouncement, nextAnnouncement, runMonitorIfDue } from '../services/productionMonitor.js';
-import { isEncryptionConfigured } from '../ai/crypto.js';
+import { encryptSecret, isEncryptionConfigured } from '../ai/crypto.js';
 
 // Shop floor kiosk (tablet) API. Every call needs a registered device token; everything after
 // sign-in needs the employee's kiosk session too.
@@ -49,6 +49,8 @@ export const requireDevice = asyncHandler(async (req, res, next) => {
   if (!settings.enabled) throw new ApiError(503, 'The production kiosk is turned off. Please ask your manager.');
   if (!device.lastSeenAt || Date.now() - device.lastSeenAt.getTime() > 60 * 1000) {
     KioskDevice.updateOne({ _id: device._id }, { $set: { lastSeenAt: new Date() } }).catch(() => {});
+    // Tablets registered before codes could be copied again: keep an encrypted copy on their next visit
+    if (isEncryptionConfigured()) KioskDevice.updateOne({ _id: device._id, tokenEnc: { $in: [null, ''] } }, { $set: { tokenEnc: encryptSecret(token) } }).catch(() => {});
   }
   req.device = device;
   req.kioskSettings = settings;

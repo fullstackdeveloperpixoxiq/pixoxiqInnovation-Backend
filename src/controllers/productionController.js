@@ -12,6 +12,7 @@ import { isOdooEnabled, odooRecordUrl } from '../services/odoo.js';
 import { audit, openWorkorders, reportedTotals, slotOf, syncEmployeesFromOdoo, syncEntry, safeError } from '../services/production.js';
 import { createEntry } from '../services/productionEntries.js';
 import { alertHistory, listOdooManagers, monitorView, openAlertCount, runMonitor } from '../services/productionMonitor.js';
+import { decryptSecret, encryptSecret, isEncryptionConfigured } from '../ai/crypto.js';
 import { hashPin, sha256 } from './kioskController.js';
 
 // Production manager API (roles: superadmin, admin, production).
@@ -272,12 +273,28 @@ export const createDevice = asyncHandler(async (req, res) => {
     name: name.slice(0, 80),
     location: String(req.body.location || '').trim().slice(0, 120),
     tokenHash: sha256(token),
+    tokenEnc: isEncryptionConfigured() ? encryptSecret(token) : '',
     tokenLast4: token.slice(-4),
     createdBy: req.admin._id,
   });
   await audit({ action: 'device_create', device: device._id, admin: req.admin._id, detail: device.name });
-  // The token is shown only once
-  res.status(201).json({ success: true, message: 'Kiosk tablet registered', data: { ...device.toJSON(), token } });
+  res.status(201).json({ success: true, message: 'Kiosk tablet registered', data: { ...device.toJSON(), tokenHash: undefined, tokenEnc: undefined, token } });
+});
+
+export const getDeviceToken = asyncHandler(async (req, res) => {
+  if (!isId(req.params.id)) throw ApiError.notFound('Device not found');
+  const device = await KioskDevice.findById(req.params.id).select('+tokenEnc');
+  if (!device) throw ApiError.notFound('Device not found');
+  if (!device.tokenEnc) throw new ApiError(409, 'The code of this older tablet is not saved yet. Open the kiosk once on that tablet, or register it again.');
+  let token;
+  try {
+    token = decryptSecret(device.tokenEnc);
+  } catch {
+    throw new ApiError(409, 'The saved code cannot be read (was AI_ENCRYPTION_KEY changed?). Register the tablet again.');
+  }
+  await audit({ action: 'device_code_view', device: device._id, admin: req.admin._id, detail: device.name });
+  res.set('Cache-Control', 'no-store');
+  res.json({ success: true, data: { name: device.name, token } });
 });
 
 export const updateDevice = asyncHandler(async (req, res) => {
