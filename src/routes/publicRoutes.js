@@ -12,12 +12,13 @@ import { getPublicAbout } from '../controllers/aboutController.js';
 import { getPublicProcess } from '../controllers/processController.js';
 import { checkReviewLink, getPublicTestimonials, requireReviewLink, submitReview } from '../controllers/testimonialController.js';
 import { testimonialPhoto } from './testimonialRoutes.js';
-import { formLimiter, enquiryLimiter, enquiryStatusLimiter, newsletterLimiter, cookieConsentLimiter, appointmentReadLimiter, appointmentBookLimiter, idCardLimiter, reviewLimiter } from '../middleware/rateLimit.js';
+import { formLimiter, enquiryLimiter, enquiryStatusLimiter, newsletterLimiter, cookieConsentLimiter, appointmentReadLimiter, appointmentBookLimiter, idCardLimiter, reviewLimiter, warrantyReadLimiter, warrantyStartLimiter } from '../middleware/rateLimit.js';
 import { getCustomerAppointments, getCustomerAvailability, createCustomerAppointment } from '../controllers/appointmentController.js';
 import { saveConsent, getConsent, withdrawConsent } from '../controllers/cookieConsentController.js';
 import announcementController from '../controllers/announcementController.js';
 import { subscribe, verify, unsubscribe } from '../controllers/newsletterController.js';
 import { getPublicIdCard } from '../modules/idcards/idCardController.js';
+import { getPublicWarranty, startPublicWarranty } from '../modules/warrantyUnits/warrantyUnitController.js';
 import { optionalUser } from '../middleware/userAuth.js';
 import { createUploader, DOCX_TYPE } from '../middleware/upload.js';
 
@@ -46,6 +47,9 @@ router.get('/visiting-card', getPublicCard);
 router.get('/visiting-card/:slug', getPublicEmployeeCard);
 // Employees view their own ID card by ID number (pixoxiq.com/employees/idcard)
 router.get('/id-card/:number', idCardLimiter, getPublicIdCard);
+// Shop staff check an ID and start its warranty, without an account (pixoxiq.com/warranty)
+router.get('/warranty/:code', warrantyReadLimiter, getPublicWarranty);
+router.post('/warranty/:code/start', warrantyStartLimiter, startPublicWarranty);
 router.get('/files/:id', getFile);
 router.get('/about', getPublicAbout);
 router.get('/process', getPublicProcess);

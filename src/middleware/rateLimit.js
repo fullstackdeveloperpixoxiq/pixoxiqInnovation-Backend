@@ -154,3 +154,19 @@ export const reviewLimiter = rateLimit({
   legacyHeaders: false,
   message: { success: false, code: 'rate_limited', message: 'Too many reviews sent, please try again in an hour' },
 });
+
+// Public warranty page (per IP; a busy shop shares one): reading an ID and starting its warranty
+export const warrantyReadLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 120,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { success: false, code: 'rate_limited', message: 'Too many attempts, please try again in 15 minutes' },
+});
+export const warrantyStartLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 60,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { success: false, code: 'rate_limited', message: 'Too many attempts, please try again in 15 minutes' },
+});

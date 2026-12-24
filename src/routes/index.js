@@ -34,6 +34,7 @@ import appointmentRoutes from './appointmentRoutes.js';
 import hrRoutes from '../modules/hr/hrRoutes.js';
 import warehouseRoutes from '../modules/warehouse/warehouseRoutes.js';
 import warrantyRoutes from '../modules/warranty/warrantyRoutes.js';
+import warrantyUnitRoutes from '../modules/warrantyUnits/warrantyUnitRoutes.js';
 import idCardRoutes from '../modules/idcards/idCardRoutes.js';
 import manufacturingRoutes from '../modules/manufacturing/manufacturingRoutes.js';
 import developmentRoutes from '../modules/development/developmentRoutes.js';
@@ -69,6 +70,8 @@ router.use('/hr', hrRoutes);
 router.use('/warehouse', warehouseRoutes);
 // Warranty: serial numbers of dispatched products (Odoo deliveries) and their warranty status
 router.use('/warranty', warrantyRoutes);
+// Warranty portal (pixoxiq.com/department/warranty): unique ID per piece, warranty from its sale date
+router.use('/warranty-units', warrantyUnitRoutes);
 // Employee ID cards: Odoo employee details for the card template
 router.use('/id-cards', idCardRoutes);
 // Production portal (pixoxiq.com/department/production): live Odoo Manufacturing data

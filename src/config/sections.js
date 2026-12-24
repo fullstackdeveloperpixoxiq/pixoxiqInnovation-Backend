@@ -44,6 +44,9 @@ export const SECTIONS = [
   { key: 'accountsPortal', label: 'Accounts Portal (Odoo invoices, bills, payments, bank)', group: 'Portals', api: [{ method: 'GET', re: api('accounting') }] },
   { key: 'qcPortal', label: 'QC Portal (Odoo quality checks, alerts, control points)', group: 'Portals', api: [{ method: 'GET', re: api('quality') }] },
   { key: 'hrPortal', label: 'HR Portal (Odoo employees, departments, dashboard)', group: 'Portals', api: [{ method: 'GET', re: api('hr') }] },
+  // Both open the same API; modules/warrantyUnits keeps creating IDs and corrections to the second one
+  { key: 'warrantyPortal', label: 'Warranty Portal (check an ID, start its warranty at the sale)', group: 'Portals', api: [{ re: api('warranty-units') }] },
+  { key: 'warrantyIds', label: 'Warranty Portal manager (create and print IDs, dispatch, correct sale dates)', group: 'Portals', api: [{ re: api('warranty-units') }] },
 ];
 
 export const SECTION_KEYS = SECTIONS.map((s) => s.key);
