@@ -32,12 +32,29 @@ const salesEnquirySchema = new mongoose.Schema(
   {
     // Client details
     clientName: { type: String, required: [true, 'Client name is required'], trim: true, maxlength: 100 },
+    // Second contact at the same company (optional)
+    clientName2: { type: String, trim: true, maxlength: 100, default: '' },
     phone: {
       type: String,
       required: [true, 'Phone is required'],
       trim: true,
       maxlength: 25,
       match: [/^\+?[0-9\s()-]{6,20}$/, 'Enter a valid phone number'],
+    },
+    // Optional second contact number and WhatsApp number
+    phone2: {
+      type: String,
+      trim: true,
+      maxlength: 25,
+      default: '',
+      match: [/^$|^\+?[0-9\s()-]{6,20}$/, 'Enter a valid second contact number'],
+    },
+    whatsapp: {
+      type: String,
+      trim: true,
+      maxlength: 25,
+      default: '',
+      match: [/^$|^\+?[0-9\s()-]{6,20}$/, 'Enter a valid WhatsApp number'],
     },
     place: { type: String, required: [true, 'Place is required'], trim: true, maxlength: 120 },
     email: {

@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { authorize } from '../middleware/auth.js';
 import * as c from '../controllers/faceAccessController.js';
 
-// Face login administration (behind `protect`): biometric data, so HR and superadmins only
+// Face login administration (behind `protect`): biometric data, so superadmins, older HR accounts and
+// accounts with "Kiosk Face Login" ticked only (the section check in middleware/auth.js)
 const router = Router();
 router.use(authorize('superadmin', 'hr'));
 

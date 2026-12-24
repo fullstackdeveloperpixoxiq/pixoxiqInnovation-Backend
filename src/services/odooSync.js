@@ -89,8 +89,6 @@ const attachFiles = async (model, resId, files) => {
 
 // Contact messages / website enquiries are pushed by services/enquirySync.js (idempotent: lead
 // reference marker, worker lease, attempt log). Kept as an alias for existing callers.
-export const pushMessage = (message) => syncEnquiry(message._id, { trigger: 'manual' });
-
 // ---------- Job applications (website -> Recruitment applicant) ----------
 
 // Odoo job position for an application. Vacancies created in the admin panel have no Odoo job
@@ -185,7 +183,9 @@ const enquiryDescription = (e) => {
     .map((p, i) => `<tr><td>${i + 1}</td><td>${esc(p.name)}${p.description ? `<br/><small>${esc(p.description)}</small>` : ''}</td><td>${p.quantity}</td><td>${p.price == null ? '—' : money(p.price)}</td></tr>`)
     .join('');
   return [
-    `<p><b>Client:</b> ${esc(e.clientName)}<br/><b>Phone:</b> ${esc(e.phone)}<br/><b>Place:</b> ${esc(e.place)}`,
+    `<p><b>Client:</b> ${esc(e.clientName)}${e.clientName2 ? `<br/><b>Client 2:</b> ${esc(e.clientName2)}` : ''}<br/><b>Phone:</b> ${esc(e.phone)}<br/><b>Place:</b> ${esc(e.place)}`,
+    e.phone2 ? `<br/><b>Contact number 2:</b> ${esc(e.phone2)}` : '',
+    e.whatsapp ? `<br/><b>WhatsApp:</b> ${esc(e.whatsapp)}` : '',
     e.address ? `<br/><b>Address:</b> ${esc(e.address).replace(/\n/g, '<br/>')}` : '',
     e.email ? `<br/><b>Email:</b> ${esc(e.email)}` : '',
     e.company ? `<br/><b>Company:</b> ${esc(e.company)} (registered: ${yesNo(e.companyRegistered)})` : '',
@@ -225,6 +225,8 @@ export const pushEnquiry = async (enquiry) => {
     description: enquiryDescription(enquiry),
   };
   if (fields.has('city')) vals.city = enquiry.place;
+  // Second number goes to the lead's mobile field when this Odoo version has one (also listed in the description)
+  if (fields.has('mobile')) vals.mobile = enquiry.phone2 || enquiry.whatsapp || false;
   if (fields.has('expected_revenue')) vals.expected_revenue = enquiry.grandTotal;
   // Recorded by the sales team, so it goes straight to CRM -> Sales -> Pipeline as an opportunity
   if (fields.has('type')) vals.type = 'opportunity';

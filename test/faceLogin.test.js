@@ -72,6 +72,7 @@ const { photo } = await import('./fakeFaceEngine.js');
 const { default: mongoose } = await import('mongoose');
 const { default: app } = await import('../src/app.js');
 const { default: env } = await import('../src/config/env.js');
+const { SECTION_KEYS } = await import('../src/config/sections.js');
 const { default: Admin } = await import('../src/models/Admin.js');
 const { default: OdooConfig } = await import('../src/models/OdooConfig.js');
 const { default: FaceChallenge } = await import('../src/models/FaceChallenge.js');
@@ -400,6 +401,17 @@ describe('sessions and fallback', () => {
     const other = await raw('GET', '/face-access', { token: manager });
     assert.equal(other.status, 403);
     assert.ok(!other.text.includes(jpeg));
+  });
+
+  test('accounts with ticked sections need the Kiosk Face Login tick', async () => {
+    const account = async (permissions) => (await Admin.create({ name: 'Ticks', email: `ticks-${Math.random()}@example.com`, password: 'password123', role: 'hr', permissions })).generateToken();
+    const others = await account(SECTION_KEYS.filter((k) => k !== 'faceLogin'));
+    assert.equal((await raw('GET', '/face-access', { token: others })).status, 403);
+    assert.equal((await enroll(RAVI, undefined, others)).status, 403);
+    const ticked = await account(['faceLogin']);
+    assert.equal((await raw('GET', '/face-access', { token: ticked })).status, 200);
+    assert.equal((await enroll(RAVI, undefined, ticked)).body.data.status, 'ready');
+    assert.equal((await raw('GET', '/production/monitor', { token: ticked })).status, 403);
   });
 
   test('enrolling turns the kiosk on; a manager can still turn it off', async () => {

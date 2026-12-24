@@ -20,4 +20,3 @@ export const redact = (text, secrets = []) => {
   return out;
 };
 
-export const maskKey = (key) => (key ? `••••${String(key).slice(-4)}` : '');

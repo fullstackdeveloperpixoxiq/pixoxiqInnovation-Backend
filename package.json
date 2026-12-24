@@ -13,7 +13,7 @@
     "test": "node --test --test-concurrency=1 test/"
   },
   "engines": {
-    "node": ">=20.9"
+    "node": "22.x"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
