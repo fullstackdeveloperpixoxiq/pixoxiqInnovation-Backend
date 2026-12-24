@@ -55,6 +55,7 @@ let baseUrl;
 const { default: Testimonial } = await import('../src/models/Testimonial.js');
 const { default: User } = await import('../src/models/User.js');
 const { default: Message } = await import('../src/models/Message.js');
+const { default: ProductionAlert } = await import('../src/models/ProductionAlert.js');
 const { default: Subscriber } = await import('../src/models/Subscriber.js');
 
 const call = async (admin, method = 'GET', path = '', body) => {
@@ -122,6 +123,17 @@ describe('admin notifications', () => {
       assert.equal(r.status, 200, role);
       assert.deepEqual(types(r), [], role);
     }
+  });
+
+  test('missing production reports show only while open, to accounts with Production', async () => {
+    const alert = (key, status) => ProductionAlert.create({ key, status, periodKey: 'p', day: '2026-01-01', periodStart: new Date(), odooEmployeeId: 1, workorderId: 1, employeeName: 'Test worker', workorderName: 'Assembly' });
+    await alert('a', 'open');
+    await alert('b', 'resolved');
+    const r = await call(await addAdmin('production'));
+    assert.deepEqual(r.body.data.items.map((i) => [i.type, i.detail]), [['missingReport', 'Test worker · Assembly']]);
+    assert.deepEqual(types(await call(await addAdmin('lead', { permissions: ['production'] }))), ['missingReport']);
+    assert.deepEqual(types(await call(await addAdmin('hr'))), []);
+    await ProductionAlert.deleteMany({});
   });
 
   test('needs a login', async () => {

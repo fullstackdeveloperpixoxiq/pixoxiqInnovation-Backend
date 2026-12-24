@@ -3,6 +3,7 @@ import Application from '../models/Application.js';
 import Appointment from '../models/Appointment.js';
 import ChatEnquiry from '../models/ChatEnquiry.js';
 import Message from '../models/Message.js';
+import ProductionAlert from '../models/ProductionAlert.js';
 import SalesEnquiry from '../models/SalesEnquiry.js';
 import Subscriber from '../models/Subscriber.js';
 import Testimonial from '../models/Testimonial.js';
@@ -51,10 +52,15 @@ const SOURCES = [
     type: 'subscriber', section: 'announcements', Model: Subscriber, date: 'subscribedAt', fields: 'email', filter: { status: 'subscribed' },
     text: (d) => ({ title: 'New newsletter subscriber', detail: d.email }),
   },
+  {
+    // Disappears once the employee reports, leaves or the shift ends
+    type: 'missingReport', section: 'production', Model: ProductionAlert, date: 'createdAt', fields: 'employeeName workorderName', filter: { status: 'open' },
+    text: (d) => ({ title: 'Missing production report', detail: [d.employeeName, d.workorderName].filter(Boolean).join(' · ') }),
+  },
 ];
 
 // Older accounts without ticked sections: same access as the role rules in middleware/auth.js
-const ROLE_SECTIONS = { hr: ['jobQueries', 'consultations'], sales: [], production: [] };
+const ROLE_SECTIONS = { hr: ['jobQueries', 'consultations'], sales: [], production: ['production'] };
 
 export const visibleSources = (admin) => {
   const keys = usesPermissions(admin) ? admin.permissions : ROLE_SECTIONS[admin.role];
