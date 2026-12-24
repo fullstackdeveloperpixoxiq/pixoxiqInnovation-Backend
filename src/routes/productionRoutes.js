@@ -17,6 +17,7 @@ router.post('/employees/sync', c.syncEmployees);
 router.patch('/employees/:id', c.updateEmployee);
 router.get('/devices', c.listDevices);
 router.post('/devices', c.createDevice);
+router.get('/devices/:id/token', c.getDeviceToken);
 router.patch('/devices/:id', c.updateDevice);
 router.delete('/devices/:id', c.deleteDevice);
 router.get('/settings', c.getSettings);

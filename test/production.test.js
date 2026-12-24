@@ -72,6 +72,7 @@ const { default: ProductionEntry } = await import('../src/models/ProductionEntry
 const { default: ProductionEmployee } = await import('../src/models/ProductionEmployee.js');
 const { default: ProductionAudit } = await import('../src/models/ProductionAudit.js');
 const { default: ProductionSettings } = await import('../src/models/ProductionSettings.js');
+const { default: KioskDevice } = await import('../src/models/KioskDevice.js');
 const { default: KioskSession } = await import('../src/models/KioskSession.js');
 const { loadOdooConnection } = await import('../src/services/odoo.js');
 const { retryPendingProduction, syncEntry, slotOf } = await import('../src/services/production.js');
@@ -203,6 +204,30 @@ describe('employee identification', () => {
     assert.equal((await signIn('EMP001', 'kiosk_not-a-real-token')).status, 401);
     await ProductionSettings.updateOne({ key: 'default' }, { $set: { enabled: false } });
     assert.equal((await signIn('EMP001')).status, 503);
+  });
+
+  test('managers can copy a tablet code again; it is stored encrypted and older tablets are saved on their next visit', async () => {
+    const created = await call('POST', '/production/devices', { token: manager, body: { name: 'Copy tablet' } });
+    const { id, token } = created.body.data;
+    assert.ok(!('tokenHash' in created.body.data) && !('tokenEnc' in created.body.data));
+    const path = `/production/devices/${id}/token`;
+    const copy = () => call('GET', path, { token: manager });
+    assert.equal((await copy()).body.data.token, token);
+    assert.ok(await ProductionAudit.exists({ action: 'device_code_view', device: id }));
+    assert.equal((await call('GET', path)).status, 401);
+    assert.equal((await call('GET', path, { token: await tokenFor('hr') })).status, 403);
+    assert.equal((await call('GET', path, { device: token })).status, 401);
+    const stored = () => KioskDevice.findById(id).select('+tokenEnc');
+    assert.ok(!(await stored()).tokenEnc.includes(token));
+    const list = JSON.stringify((await call('GET', '/production/devices', { token: manager })).body);
+    assert.ok(!list.includes(token) && !list.includes('tokenEnc'));
+    // Registered before this existed: no saved copy until the tablet opens the kiosk
+    await KioskDevice.updateOne({ _id: id }, { $unset: { tokenEnc: 1 } });
+    assert.equal((await copy()).status, 409);
+    assert.equal((await call('GET', '/kiosk/device', { device: token })).status, 200);
+    for (let i = 0; i < 50 && !(await stored()).tokenEnc; i += 1) await new Promise((r) => setTimeout(r, 20));
+    assert.equal((await copy()).body.data.token, token);
+    await KioskDevice.deleteOne({ _id: id });
   });
 
   test('sessions end on logout, after the idle timeout, and are bound to their tablet', async () => {
