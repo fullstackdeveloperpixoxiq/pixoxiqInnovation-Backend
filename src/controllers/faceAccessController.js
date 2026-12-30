@@ -193,6 +193,6 @@ export const withdrawConsent = asyncHandler(async (req, res) => {
 });
 
 export const listEvents = asyncHandler(async (req, res) => {
-  const items = await ProductionAudit.find({ action: /^face_/ }).sort('-createdAt').limit(100).populate('employee', 'name').populate('admin', 'name').populate('device', 'name');
+  const items = await ProductionAudit.find({ $or: [{ action: /^face_/ }, { action: 'login', detail: /^face/ }] }).sort('-createdAt').limit(100).populate('employee', 'name').populate('admin', 'name').populate('device', 'name');
   res.json({ success: true, data: items });
 });

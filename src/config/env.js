@@ -81,6 +81,9 @@ const env = {
     liveness: Number(process.env.FACE_LIVENESS_THRESHOLD) || 0.7,
     // While Odoo is unreachable, accept employees it confirmed at most this long ago
     odooGraceMinutes: Number(process.env.FACE_ODOO_GRACE_MINUTES) || 60,
+    // Recognition service on the factory network (face-service/README.md); empty = recognise here
+    serviceUrl: (process.env.FACE_SERVICE_URL || '').trim().replace(/\/+$/, ''),
+    serviceKey: (process.env.FACE_SERVICE_KEY || '').trim(),
   },
   // Website enquiry form: submissions per IP per 10 minutes, per email per hour, and the
   // minimum seconds between opening the form and submitting it (bot check)

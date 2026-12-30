@@ -27,7 +27,7 @@ import cookieConsentRoutes from './cookieConsentRoutes.js';
 import aboutRoutes from './aboutRoutes.js';
 import processRoutes from './processRoutes.js';
 import testimonialRoutes from './testimonialRoutes.js';
-import kioskRoutes from './kioskRoutes.js';
+import kioskRoutes, { faceServiceRoutes } from './kioskRoutes.js';
 import productionRoutes from './productionRoutes.js';
 import faceAccessRoutes from './faceAccessRoutes.js';
 import appointmentRoutes from './appointmentRoutes.js';
@@ -50,6 +50,7 @@ router.use('/auth', authRoutes);
 router.use('/account', accountRoutes);
 // Shop floor kiosk: registered tablets + employee kiosk sessions (no admin login)
 router.use('/kiosk', kioskRoutes);
+router.use('/face-service', faceServiceRoutes);
 
 // Admin (JWT protected)
 router.get('/dashboard/stats', protect, getStats);

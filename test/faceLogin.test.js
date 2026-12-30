@@ -6,6 +6,7 @@
 import { registerHooks } from 'node:module';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -84,6 +85,7 @@ const { default: ProductionEntry } = await import('../src/models/ProductionEntry
 const { default: ProductionSettings } = await import('../src/models/ProductionSettings.js');
 const { loadOdooConnection } = await import('../src/services/odoo.js');
 const { refreshAllProfiles, refreshProfile } = await import('../src/services/faceLogin.js');
+const { seal, unseal } = await import('../src/services/faceService.js');
 
 // ---------- Helpers ----------
 
@@ -480,6 +482,117 @@ describe('consent, privacy and HR controls', () => {
     await raw('POST', '/kiosk/logout', s);
     assert.ok(fakeOdoo.state.calls.length);
     for (const c of fakeOdoo.state.calls) assert.match(c, /^hr\.employee\.(search_read|fields_get)$/);
+  });
+});
+
+describe('recognition service on the factory network', () => {
+  const SERVICE_KEY = '44'.repeat(32);
+  const syncToken = crypto.createHmac('sha256', Buffer.from(SERVICE_KEY, 'hex')).update('face-service-sync').digest('hex');
+  beforeEach(() => Object.assign(env.face, { serviceUrl: 'https://192.168.1.50:8443', serviceKey: SERVICE_KEY }));
+  after(() => Object.assign(env.face, { serviceUrl: '', serviceKey: '' }));
+
+  const templates = async (version = '') => {
+    const res = await raw('GET', `/face-service/templates?version=${version}`, { token: syncToken });
+    assert.equal(res.status, 200, res.text);
+    return unseal('templates', res.body.data.sealed);
+  };
+  const verify = (challengeId, result, device = devices[0]) => raw('POST', '/kiosk/face/verify', { device, body: { challengeId, result, elapsedMs: 700 } });
+  // What the service answers after recognising this person
+  const recognised = async (id, extra = {}) => {
+    const { challengeId } = await challenge();
+    const person = (await templates()).people.find((p) => p.id === id);
+    return [challengeId, seal('result', { cid: challengeId, id, v: person?.v, score: 0.8, ms: { total: 60 }, ...extra })];
+  };
+
+  test('a sealed answer signs the employee in; the time taken is recorded; pictures are not accepted here', async () => {
+    await enroll(RAVI);
+    assert.equal((await raw('GET', '/kiosk/device', { device: devices[0] })).body.data.faceService, 'https://192.168.1.50:8443');
+    const { challengeId, ticket } = await challenge();
+    assert.equal(unseal('ticket', ticket).id, challengeId);
+    const res = await verify(...(await recognised(RAVI)));
+    assert.equal(res.status, 200, res.text);
+    assert.equal(res.body.data.employee.name, 'Ravi Kumar');
+    const login = await ProductionAudit.findOne({ action: 'login' });
+    assert.ok(login.durationMs >= 700 && login.durationMs < 5000);
+    assert.match(login.detail, /^face \(match 0\.80; service ms: .*total 60\)$/);
+    assert.equal((await showFace({ ravi: 1 })).status, 409);
+  });
+
+  test('forged, replayed, borrowed and mislabelled answers are refused', async () => {
+    await enroll(RAVI);
+    const [id, result] = await recognised(RAVI);
+    const flipped = `${result.slice(0, 30)}${result[30] === 'A' ? 'B' : 'A'}${result.slice(31)}`;
+    for (const bad of [undefined, 'x', JSON.stringify({ cid: id, id: RAVI }), flipped, seal('ticket', unseal('result', result))]) {
+      refused(await verify((await challenge()).challengeId, bad), 'bad_frames', 400);
+    }
+    refused(await verify((await challenge()).challengeId, result), 'bad_frames', 400); // made for another attempt
+    refused(await verify(id, result, devices[1]), 'expired');
+    const both = await Promise.all([verify(id, result), verify(id, result)]);
+    assert.deepEqual(both.map((r) => r.status).sort(), [200, 401]);
+  });
+
+  test('refusals of the service are shown and logged; unknown ones never sign anyone in', async () => {
+    await enroll(RAVI);
+    const refusal = async (reason) => {
+      const { challengeId } = await challenge();
+      return verify(challengeId, seal('result', { cid: challengeId, id: RAVI, reason, detail: 'live score 0.20' }));
+    };
+    refused(await refusal('not_live'), 'not_live');
+    refused(await refusal('ambiguous'), 'ambiguous');
+    refused(await quietly(() => refusal('constructor')), 'unavailable', 503);
+    assert.ok(await ProductionAudit.exists({ outcome: 'not_live', detail: 'live score 0.20' }));
+    assert.equal(await KioskSession.countDocuments(), 0);
+  });
+
+  test('disabled, withdrawn or re-photographed employees are refused even if the service has old templates', async () => {
+    await enroll(RAVI);
+    const id = await mongoId(RAVI);
+    const [first, second, third] = [await recognised(RAVI), await recognised(RAVI), await recognised(RAVI)];
+    await raw('PATCH', `/face-access/${id}`, { token: hr, body: { enabled: false } });
+    refused(await verify(...first), 'not_allowed', 403);
+    await raw('PATCH', `/face-access/${id}`, { token: hr, body: { enabled: true } });
+    setPhoto(RAVI, photo({ looks: { arjun: 1 } }));
+    await refreshAllProfiles();
+    refused(await verify(...second), 'not_recognized');
+    await raw('DELETE', `/face-access/${id}`, { token: hr });
+    refused(await verify(...third), 'not_recognized');
+  });
+
+  test('Odoo is asked right after a quick sign-in: an archived employee is signed out', async () => {
+    await enroll(RAVI);
+    odooEmployee(RAVI).active = false;
+    const res = await verify(...(await recognised(RAVI)));
+    assert.equal(res.status, 200, res.text);
+    const s = { device: devices[0], session: res.body.data.sessionToken };
+    let status = 200;
+    for (let i = 0; i < 100 && status === 200; i += 1) {
+      await new Promise((r) => setTimeout(r, 20));
+      status = (await raw('GET', '/kiosk/tasks', s)).status;
+    }
+    assert.equal(status, 401);
+    // Not checked recently: Odoo is asked first
+    await enroll(MEERA);
+    const answer = await recognised(MEERA);
+    await FaceProfile.updateMany({}, { $set: { checkedAt: new Date(Date.now() - 20 * 60 * 1000) } });
+    odooEmployee(MEERA).active = false;
+    refused(await verify(...answer), 'not_allowed', 403);
+  });
+
+  test('templates go only to the service, sealed, and only when something changed', async () => {
+    await enroll(RAVI);
+    for (const token of [undefined, 'wrong', hr]) assert.equal((await raw('GET', '/face-service/templates', { token })).status, 401);
+    assert.equal((await raw('GET', '/face-service/templates', { device: devices[0] })).status, 401);
+    const { version, people, limits } = await templates();
+    assert.deepEqual(people.map((p) => p.id), [RAVI]);
+    assert.equal(Buffer.from(people[0].t, 'base64').length, 16); // 4 numbers in the fake engine
+    assert.equal(limits.threshold, env.face.threshold);
+    const res = await raw('GET', '/face-service/templates', { token: syncToken });
+    assert.ok(!res.text.includes(people[0].t));
+    assert.deepEqual(await templates(version), { unchanged: true });
+    await enroll(MEERA);
+    assert.equal((await templates(version)).people.length, 2);
+    env.face.serviceUrl = '';
+    assert.equal((await raw('GET', '/face-service/templates', { token: syncToken })).status, 401);
   });
 });
 

@@ -7,6 +7,7 @@ import FaceProfile from '../models/FaceProfile.js';
 import KioskSession from '../models/KioskSession.js';
 import ProductionEmployee from '../models/ProductionEmployee.js';
 import ApiError from '../utils/ApiError.js';
+import { faceServiceUrl, seal as sealMessage, unseal } from './faceService.js';
 import { odooCall } from './odoo.js';
 import { audit } from './production.js';
 
@@ -152,7 +153,8 @@ export const findLookalikes = (rows) => {
 export const createChallenge = async (deviceId) => {
   const id = crypto.randomBytes(24).toString('base64url');
   await FaceChallenge.create({ _id: id, device: deviceId, expiresAt: new Date(Date.now() + CHALLENGE_SECONDS * 1000) });
-  return { challengeId: id };
+  // The ticket shows the recognition service that a registered tablet is asking
+  return { challengeId: id, ...(faceServiceUrl() && { ticket: sealMessage('ticket', { id, exp: Math.floor(Date.now() / 1000) + CHALLENGE_SECONDS }) }) };
 };
 
 // `detail` (a score) goes to the audit log only, never to the tablet
@@ -234,24 +236,19 @@ const inTime = (promise) => {
   return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Odoo took too long')), ODOO_WAIT_MS); })]).finally(() => clearTimeout(timer));
 };
 
-/**
- * Who is in front of the tablet? Returns the ProductionEmployee or throws a refusal. The tablet
- * sends pictures only: it can neither name an employee nor report a match.
- */
-export const recognizeEmployee = async ({ deviceId, challengeId, frames, ip }) => {
+// Checks around every face sign-in. `identify` finds the profile: { row, score, stillMatches(fresh) }
+const signIn = async ({ deviceId, challengeId, ip }, identify, { recentIsEnough = false } = {}) => {
   let employee = null;
   try {
     // Finding and deleting in one step: the code works once
     const challenge = await FaceChallenge.findOneAndDelete({ _id: String(challengeId || ''), device: deviceId, expiresAt: { $gt: new Date() } });
     if (!challenge) throw REFUSALS.expired();
-    const vector = await readFrames(frames);
-
-    // Disabled employees stay in the comparison, so their face is refused and never matched to a lookalike
-    const { row, score } = matchFace(vector, await FaceProfile.find({ template: { $ne: null }, modelVersion: MODEL_VERSION }).lean());
+    const { row, score, stillMatches, ms } = await identify();
     employee = await ProductionEmployee.findOne({ odooEmployeeId: row.odooEmployeeId });
     if (!row.enabled || !employee?.kioskEnabled || !employee.odooActive) throw REFUSALS.not_allowed();
 
     // Odoo decides: still active, still the same photo. If it is down, a recent check is accepted.
+    if (recentIsEnough && Date.now() - new Date(row.checkedAt).getTime() < RECENT_MS) return { employee, score, ms, recheck: () => recheck(row) };
     let fresh = row;
     try {
       fresh = await inTime(refreshProfile(row));
@@ -260,12 +257,69 @@ export const recognizeEmployee = async ({ deviceId, challengeId, frames, ip }) =
       if (Date.now() - new Date(row.checkedAt).getTime() > env.face.odooGraceMinutes * 60 * 1000) throw REFUSALS.unavailable();
     }
     if (!fresh?.template || !fresh.enabled) throw REFUSALS.not_allowed();
-    if (fresh.photoHash !== row.photoHash && similarity(vector, open(fresh)) < env.face.threshold) throw REFUSALS.not_recognized();
-    return { employee, score };
+    if (fresh.photoHash !== row.photoHash && !stillMatches(fresh)) throw REFUSALS.not_recognized();
+    return { employee, score, ms };
   } catch (err) {
     await audit({ action: 'face_failed', outcome: err.reason || 'error', employee: employee?._id, device: deviceId, ip, detail: err.reason ? err.detail : 'internal error' });
     if (err.reason) throw err;
     console.error('[face] sign-in failed:', err.message);
     throw REFUSALS.unavailable();
   }
+};
+
+const ENROLLED = { template: { $ne: null }, modelVersion: MODEL_VERSION };
+
+/**
+ * Who is in front of the tablet? Returns the ProductionEmployee or throws a refusal. The tablet
+ * sends pictures only: it can neither name an employee nor report a match.
+ */
+export const recognizeEmployee = ({ frames, ...request }) =>
+  signIn(request, async () => {
+    const vector = await readFrames(frames);
+    // Disabled employees stay in the comparison, so their face is refused and never matched to a lookalike
+    return { ...matchFace(vector, await FaceProfile.find(ENROLLED).lean()), stillMatches: (fresh) => similarity(vector, open(fresh)) >= env.face.threshold };
+  });
+
+// ---------- Recognition service on the factory network (face-service/) ----------
+
+// The regular Odoo sync checks every profile each 10 minutes. After such a check the employee is let
+// in at once and Odoo is asked again right after: an archived or changed employee is signed out then.
+const RECENT_MS = 15 * 60 * 1000;
+const recheck = async (row) => {
+  const fresh = await refreshProfile(row);
+  if (!fresh?.template || !fresh.enabled || fresh.photoHash !== row.photoHash) await endSessions(row.odooEmployeeId);
+};
+
+/** Same decision, from the service's sealed answer. It is bound to this one-time challenge. */
+export const acceptServiceResult = ({ result, ...request }) =>
+  signIn(
+    request,
+    async () => {
+      const answer = unseal('result', result);
+      if (!answer || answer.cid !== request.challengeId) throw REFUSALS.bad_frames();
+      if (answer.reason) throw (Object.hasOwn(REFUSALS, answer.reason) ? REFUSALS[answer.reason] : REFUSALS.unavailable)(answer.detail);
+      const row = await FaceProfile.findOne({ odooEmployeeId: answer.id, ...ENROLLED }).lean();
+      // Consent withdrawn or photo changed since the service last fetched the templates
+      if (!row || new Date(row.enrolledAt).getTime() !== answer.v) throw REFUSALS.not_recognized();
+      return { row, score: answer.score, ms: answer.ms, stillMatches: () => false };
+    },
+    { recentIsEnough: true }
+  );
+
+/** Templates for the service, sealed; only { unchanged } when it already has this version */
+export const serviceTemplates = async (version) => {
+  const rows = await FaceProfile.find(ENROLLED).sort('odooEmployeeId').lean();
+  const { threshold, margin, liveness: live } = env.face;
+  const limits = { threshold, margin, liveness: live };
+  const current = crypto.createHash('sha256').update(JSON.stringify([limits, rows.map((r) => [r.odooEmployeeId, r.enrolledAt, r.photoHash])])).digest('hex');
+  if (version === current) return { sealed: sealMessage('templates', { unchanged: true }) };
+  const people = rows.flatMap((row) => {
+    try {
+      return [{ id: row.odooEmployeeId, v: new Date(row.enrolledAt).getTime(), t: Buffer.from(open(row).buffer).toString('base64') }];
+    } catch (err) {
+      console.error('[face] unreadable template:', err.message);
+      return [];
+    }
+  });
+  return { sealed: sealMessage('templates', { version: current, model: MODEL_VERSION, limits, people }) };
 };

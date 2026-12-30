@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
-import { requireDevice, requireKioskSession, getDevice, identify, faceChallenge, faceIdentify, logout, takeAnnouncement, reportAnnouncement, getTasks, submitEntry, myHistory } from '../controllers/kioskController.js';
+import { requireFaceService } from '../services/faceService.js';
+import { requireDevice, requireKioskSession, getDevice, identify, faceChallenge, faceIdentify, faceTemplates, faceVerify, logout, takeAnnouncement, reportAnnouncement, getTasks, submitEntry, myHistory } from '../controllers/kioskController.js';
 
 // Shop floor kiosk (registered tablets). Rate limits are per tablet token (several kiosks may
 // share one factory IP), with a per-IP ceiling too.
@@ -33,12 +34,17 @@ const submitLimiter = rateLimit({
   message: { success: false, message: 'Too many submissions, please wait a moment' },
 });
 
+// Recognition service on the factory network, not a tablet
+export const faceServiceRoutes = Router();
+faceServiceRoutes.get('/templates', ipLimiter, requireFaceService, faceTemplates);
+
 const router = Router();
 router.use(ipLimiter, requireDevice);
 router.get('/device', getDevice);
 router.post('/identify', identifyLimiter, identify);
 router.post('/face/challenge', faceChallenge);
 router.post('/face/identify', faceLimiter, faceIdentify);
+router.post('/face/verify', faceLimiter, faceVerify);
 router.post('/announcements/next', takeAnnouncement);
 router.post('/announcements/:id/result', reportAnnouncement);
 router.use(requireKioskSession);
