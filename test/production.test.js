@@ -113,6 +113,7 @@ const session = async (badge, device = devices[0]) => {
 const submit = (s, workorderId, quantity, key = newKey()) => call('POST', '/kiosk/entries', { ...s, body: { workorderId, quantity }, key });
 const rowsFor = (ref) => fakeOdoo.state.productivity.filter((r) => String(r.description).includes(`[${ref}]`));
 const empId = async (badge) => (await ProductionEmployee.findOne({ badge }))._id;
+const done = (id) => fakeOdoo.state.workorders.find((w) => w.id === id).qty_produced;
 const makeDue = (reference) => ProductionEntry.updateOne({ reference }, { $set: { 'odoo.nextRetryAt': new Date(Date.now() - 1000) } });
 
 // ---------- Lifecycle ----------
@@ -148,6 +149,8 @@ beforeEach(async () => {
   // Each test starts with fresh reports (the hourly slot rule would otherwise carry over)
   await ProductionEntry.deleteMany({});
   fakeOdoo.state.productivity.length = 0;
+  fakeOdoo.state.delayOnly = null;
+  for (const w of fakeOdoo.state.workorders) if (w.state !== 'done') w.qty_produced = 0;
   await ProductionEmployee.updateMany({}, { $set: { failedPins: 0, lockedUntil: null } });
   await ProductionSettings.updateOne({ key: 'default' }, { $set: { enabled: true, requirePin: true, idleMinutes: 3, timeMode: 'marker', maxQuantityPerEntry: 10000 } });
   clearTaskCache();
@@ -280,8 +283,9 @@ describe('quantity submission and Odoo attribution', () => {
     assert.equal(entry.odoo.productivityId, row.id);
     assert.equal(entry.employeeName, 'Ravi Kumar');
     assert.equal(entry.hourKey, slotOf().hourKey);
-    // Work order quantities in Odoo are left alone (see report)
-    assert.ok(!fakeOdoo.state.calls.includes('mrp.workorder.write'));
+    assert.equal(done(67), 25);
+    // Nothing that moves stock or closes the work order
+    assert.ok(!fakeOdoo.state.calls.some((c) => /button_|record_production|stock\.|mrp\.production/.test(c)));
   });
 
   test('period mode records the time from the start of the hour', async () => {
@@ -436,6 +440,101 @@ describe('Odoo unavailable and recovery', () => {
     assert.equal(retry.body.data.status, 'synced');
     assert.equal((await call('POST', `/production/entries/${entry.id}/retry`, { token: manager })).body.message, 'Already confirmed in Odoo');
     assert.equal(fakeOdoo.state.productivity.length, 1);
+  });
+});
+
+describe("work order's quantity done in Odoo", () => {
+  const find = (res) => ProductionEntry.findOne({ reference: res.body.data.reference });
+  const voidIt = (entry) => call('POST', `/production/entries/${entry.id}/void`, { token: manager, body: { reason: 'Wrong quantity' } });
+
+  test('reports add up, also when sent at the same moment and on top of what Odoo already has', async () => {
+    fakeOdoo.state.workorders.find((w) => w.id === 67).qty_produced = 7;
+    const [ravi, meera] = await Promise.all([session('EMP001', devices[0]), session('EMP002', devices[1])]);
+    const results = await Promise.all([submit(ravi, 67, '20'), submit(meera, 67, '30.5')]);
+    assert.deepEqual(results.map((r) => r.status), [201, 201]);
+    assert.equal(done(67), 57.5);
+  });
+
+  test('a repeated submission is counted once', async () => {
+    const s = await session('EMP001');
+    const key = newKey();
+    await submit(s, 67, '20', key);
+    await submit(s, 67, '20', key);
+    assert.equal(done(67), 20);
+  });
+
+  test('timeout after Odoo applied the write: the retry does not add it again; other reports wait for it', async () => {
+    const [ravi, meera] = await Promise.all([session('EMP001', devices[0]), session('EMP002', devices[1])]);
+    Object.assign(fakeOdoo.state, { delayMs: 700, delayOnly: 'mrp.workorder.write' });
+    const res = await submit(ravi, 67, '9');
+    assert.equal(res.body.data.status, 'pending');
+    assert.equal(done(67), 9);
+    fakeOdoo.state.delayMs = 0;
+    const other = await submit(meera, 67, '4');
+    assert.equal(other.body.data.status, 'pending');
+    assert.equal(done(67), 9);
+    for (const r of [res, other]) await makeDue(r.body.data.reference);
+    await retryPendingProduction();
+    assert.equal(done(67), 13);
+    for (const r of [res, other]) {
+      assert.equal((await find(r)).status, 'synced');
+      assert.equal(rowsFor(r.body.data.reference).length, 1);
+    }
+  });
+
+  test('a write that never reached the work order is sent again', async () => {
+    const res = await submit(await session('EMP001'), 67, '9');
+    const entry = await find(res);
+    fakeOdoo.state.workorders.find((w) => w.id === 67).qty_produced = 0; // as if Odoo had not applied it
+    await ProductionEntry.updateOne({ _id: entry._id }, { $set: { status: 'pending', 'odoo.qtyCounted': null, 'odoo.qtyFrom': 0, 'odoo.qtyTo': 9 } });
+    assert.equal((await syncEntry(entry._id)).ok, true);
+    assert.equal(done(67), 9);
+  });
+
+  test('changed in Odoo during an unconfirmed write: a manager checks it, and it is never added twice', async () => {
+    const s = await session('EMP001');
+    Object.assign(fakeOdoo.state, { delayMs: 700, delayOnly: 'mrp.workorder.write' });
+    const res = await submit(s, 67, '9');
+    fakeOdoo.state.delayMs = 0;
+    fakeOdoo.state.workorders.find((w) => w.id === 67).qty_produced = 40;
+    const entry = await find(res);
+    assert.equal((await syncEntry(entry._id)).errorKind, 'validation');
+    assert.match((await find(res)).odoo.lastError, /changed in Odoo/);
+    assert.equal((await call('POST', `/production/entries/${entry.id}/retry`, { token: manager })).status, 200);
+    assert.equal(done(67), 40);
+  });
+
+  test('never goes over the planned quantity', async () => {
+    fakeOdoo.state.workorders.find((w) => w.id === 70).qty_produced = 45; // typed in Odoo by hand; plan is 50
+    const res = await submit(await session('EMP001'), 70, '10');
+    assert.equal(res.body.data.status, 'failed');
+    assert.match((await find(res)).odoo.lastError, /45 of 50/);
+    assert.equal(done(70), 45);
+    assert.equal(rowsFor(res.body.data.reference).length, 1);
+  });
+
+  test('cancelling takes the quantity out once; with Odoo down it is taken out later', async () => {
+    const [ravi, meera] = await Promise.all([session('EMP001', devices[0]), session('EMP002', devices[1])]);
+    const [a, b] = [await find(await submit(ravi, 67, '100')), await find(await submit(meera, 67, '30'))];
+    assert.match((await voidIt(a)).body.message, /100 was taken out/);
+    assert.equal(done(67), 30);
+    fakeOdoo.state.mode = 'down';
+    assert.match((await voidIt(b)).body.message, /tried again automatically/);
+    fakeOdoo.state.mode = 'ok';
+    await retryPendingProduction();
+    await retryPendingProduction();
+    assert.equal(done(67), 0);
+    assert.equal((await submit(ravi, 67, '10')).status, 201);
+    assert.equal(done(67), 10);
+  });
+
+  test('reports from before this feature are left alone', async () => {
+    const entry = await find(await submit(await session('EMP001'), 67, '50'));
+    fakeOdoo.state.workorders.find((w) => w.id === 67).qty_produced = 0;
+    await ProductionEntry.collection.updateOne({ _id: entry._id }, { $unset: { 'odoo.qtyCounted': 1, 'odoo.qtyFrom': 1, 'odoo.qtyTo': 1 } });
+    await retryPendingProduction();
+    assert.equal((await voidIt(entry)).status, 200);
+    assert.equal(done(67), 0);
   });
 });
 

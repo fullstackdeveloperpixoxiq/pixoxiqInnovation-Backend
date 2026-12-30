@@ -3,7 +3,7 @@ import ProductionEntry from '../models/ProductionEntry.js';
 import ProductionSettings from '../models/ProductionSettings.js';
 import ApiError from '../utils/ApiError.js';
 import { resolveForEntry } from './productionMonitor.js';
-import { audit, newProductionReference, reportedTotals, slotOf, syncEntry, tasksForEmployee } from './production.js';
+import { audit, newProductionReference, reportedTotals, slotOf, syncEntry, tasksForEmployee, withWorkorderLock } from './production.js';
 
 // Creating an hourly report: the same checks for kiosk employees and for managers entering a
 // report on an employee's behalf.
@@ -35,25 +35,6 @@ export const parseQuantity = (raw, max) => {
   const qty = Number(text);
   if (qty > max) throw ApiError.badRequest(`The quantity cannot be more than ${max} in one report`, { quantity: `At most ${max}` });
   return qty;
-};
-
-// Reports on the same work order are checked one at a time (remaining quantity)
-const locks = new Map();
-const withWorkorderLock = async (id, fn) => {
-  const prev = locks.get(id) || Promise.resolve();
-  let release;
-  const mine = new Promise((r) => {
-    release = r;
-  });
-  const chain = prev.then(() => mine);
-  locks.set(id, chain);
-  await prev;
-  try {
-    return await fn();
-  } finally {
-    release();
-    if (locks.get(id) === chain) locks.delete(id);
-  }
 };
 
 const hash = (v) => crypto.createHash('sha256').update(v).digest('hex');

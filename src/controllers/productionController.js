@@ -9,7 +9,7 @@ import ProductionSettings from '../models/ProductionSettings.js';
 import ApiError from '../utils/ApiError.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import { isOdooEnabled, odooRecordUrl } from '../services/odoo.js';
-import { audit, openWorkorders, reportedTotals, slotOf, syncEmployeesFromOdoo, syncEntry, safeError } from '../services/production.js';
+import { audit, openWorkorders, reportedTotals, slotOf, syncEmployeesFromOdoo, syncEntry, safeError, removeQuantity } from '../services/production.js';
 import { createEntry } from '../services/productionEntries.js';
 import { alertHistory, listOdooManagers, monitorView, openAlertCount, runMonitor } from '../services/productionMonitor.js';
 import { decryptSecret, encryptSecret, isEncryptionConfigured } from '../ai/crypto.js';
@@ -173,8 +173,8 @@ export const retryEntry = asyncHandler(async (req, res) => {
   res.status(result.ok ? 200 : 502).json({ success: result.ok, message: result.ok ? 'Confirmed in Odoo' : `Odoo refused it: ${fresh.odoo.lastError}`, data: fresh });
 });
 
-// Cancels a report (wrong quantity). Kept for the audit trail. A report Odoo already confirmed
-// must also be corrected in Odoo: this integration never deletes Odoo records.
+// Cancels a report (wrong quantity). Kept for the audit trail. Its quantity is taken out of the work
+// order again; its time record stays in Odoo: this integration never deletes Odoo records.
 export const voidEntry = asyncHandler(async (req, res) => {
   const reason = String(req.body.reason || '').trim();
   if (reason.length < 5) throw ApiError.badRequest('Give a reason for cancelling this report', { reason: 'Required' });
@@ -187,9 +187,14 @@ export const voidEntry = asyncHandler(async (req, res) => {
   if (!entry) throw ApiError.badRequest('Report not found, already cancelled, or being sent to Odoo right now');
   await audit({ action: 'void', entry: entry._id, employee: entry.employee, admin: req.admin._id, detail: reason.slice(0, 500), ip: req.ip });
   const wasSynced = Boolean(entry.odoo?.productivityId);
+  const wasCounted = Boolean(entry.odoo?.qtyCounted) || (entry.odoo?.qtyTo ?? null) !== null;
+  const removed = await removeQuantity(entry, { admin: req.admin._id });
+  let quantityNote = '';
+  if (wasCounted && removed.ok) quantityNote = ` ${entry.quantity} was taken out of the work order's quantity done in Odoo.`;
+  else if (wasCounted) quantityNote = ` Its quantity is still in the work order in Odoo${removed.retry ? '; this will be tried again automatically' : `, correct it there: ${removed.error}`}.`;
   res.json({
     success: true,
-    message: wasSynced ? `Report cancelled. It was already in Odoo (time record #${entry.odoo.productivityId}): correct it there too.` : 'Report cancelled',
+    message: `Report cancelled.${quantityNote}${wasSynced ? ` Its time record #${entry.odoo.productivityId} stays in Odoo: correct it there if needed.` : ''}`,
     data: { id: entry.id, odooRecordToCorrect: wasSynced ? entry.odoo.productivityId : null },
   });
 });

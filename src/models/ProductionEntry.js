@@ -4,7 +4,8 @@ import { toJSONPlugin } from './plugins.js';
 // One hourly production quantity report: employee + work order + quantity. Saved before anything
 // is sent to Odoo, so it is never lost; `status` says whether Odoo confirmed it.
 //   pending: waiting to be sent (or retrying after a temporary error)
-//   synced:  Odoo confirmed the time record (mrp.workcenter.productivity) with the employee
+//   synced:  Odoo confirmed the time record (mrp.workcenter.productivity) with the employee, and
+//            the quantity is in the work order's quantity done
 //   failed:  Odoo refused it (permissions, validation, attempts used up): needs a manager
 //   voided:  cancelled by a manager (kept for the audit trail)
 export const ENTRY_STATUSES = ['pending', 'synced', 'failed', 'voided'];
@@ -47,6 +48,11 @@ const productionEntrySchema = new mongoose.Schema(
     voidReason: { type: String, trim: true, maxlength: 500, default: '' },
     odoo: {
       productivityId: { type: Number, default: null },
+      // How much of this report is in the work order's quantity done in Odoo (null = never added)
+      qtyCounted: { type: Number, default: null },
+      // Quantity done before / after a write Odoo has not confirmed yet (null = nothing open)
+      qtyFrom: { type: Number, default: null },
+      qtyTo: { type: Number, default: null },
       attempts: { type: Number, default: 0 },
       lastAttemptAt: Date,
       nextRetryAt: Date,

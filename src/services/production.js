@@ -14,13 +14,16 @@ import { classifyError } from './enquirySync.js';
 //         employee_ids ("employees with access", the same rule Odoo's Shop Floor uses).
 //  Write: one mrp.workcenter.productivity record per hourly report, with employee_id set: this is
 //         how Odoo's Shop Floor attributes work on a work order to an employee who has no Odoo
-//         user. The quantity is written in its description. Work order quantities
-//         (qty_producing / record_production) are NOT changed: in Odoo 19 qty_producing is shared
-//         by all work orders of a manufacturing order and partial record_production splits the MO,
-//         so that write needs a verified decision first (see report).
+//         user. The quantity is written in its description.
+//         mrp.workorder qty_produced ("Quantity Done") goes up by the reported quantity, and down
+//         again when the report is cancelled. Odoo itself then makes the next work order ready and,
+//         once every work order of the manufacturing order has a quantity, sets the order's
+//         quantity producing and components to use. Stock moves only when someone closes the order
+//         in Odoo: record_production / button_finish are never called here.
 //
 // Safe to retry: the record's description carries the report reference; a retry looks for it
-// before creating, so a lost Odoo response never produces a second record.
+// before creating, so a lost Odoo response never produces a second record. The quantity done before
+// and after each write is saved first, so a retry can tell whether Odoo applied it.
 
 export const MAX_ATTEMPTS = 10;
 const LEASE_MS = 3 * 60 * 1000;
@@ -136,6 +139,26 @@ export const reportedTotals = async (workorderIds) => {
 
 // ---------- Odoo write (sync) ----------
 
+// Reports on the same work order are handled one at a time (remaining quantity, quantity done in Odoo).
+// shortcut: in-process lock, use a database lock when the backend runs on several instances
+const locks = new Map();
+export const withWorkorderLock = async (id, fn) => {
+  const prev = locks.get(id) || Promise.resolve();
+  let release;
+  const mine = new Promise((r) => {
+    release = r;
+  });
+  const chain = prev.then(() => mine);
+  locks.set(id, chain);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (locks.get(id) === chain) locks.delete(id);
+  }
+};
+
 let productiveLossId;
 const productiveLoss = async () => {
   if (!productiveLossId) {
@@ -176,21 +199,87 @@ const findExisting = async (entry) => {
   return row?.id || null;
 };
 
+const TRANSIENT = ['timeout', 'unavailable', 'unknown'];
+const refused = (message) => Object.assign(new Error(message), { status: 422 });
+const round = (n) => Math.round(n * 1e6) / 1e6;
+
+/** Makes the work order's quantity done in Odoo include `wanted` of this report (0 takes it out again) */
+const syncQuantity = ({ _id, workorderId }, wanted) =>
+  withWorkorderLock(workorderId, async () => {
+    const save = (values) =>
+      ProductionEntry.updateOne({ _id }, { $set: Object.fromEntries(Object.entries(values).map(([k, v]) => [`odoo.${k}`, v])) });
+    const { quantity, odoo } = await ProductionEntry.findById(_id);
+    let counted = odoo.qtyCounted || 0;
+    if (odoo.qtyTo === null && counted === wanted) return;
+    // While another report's write is unconfirmed, the number in Odoo cannot be trusted
+    if (await ProductionEntry.exists({ _id: { $ne: _id }, workorderId, 'odoo.qtyTo': { $ne: null } })) {
+      throw Object.assign(new Error('Another report on this work order is still being confirmed by Odoo'), { status: 503 });
+    }
+    const [wo] = await odooCall('mrp.workorder', 'read', { ids: [workorderId], fields: ['qty_produced', 'qty_production'] });
+    if (!wo) throw refused('This work order no longer exists in Odoo');
+    const now = round(wo.qty_produced);
+
+    if (odoo.qtyTo !== null) {
+      const applied = now !== odoo.qtyFrom;
+      if (applied) counted = odoo.qtyTo > odoo.qtyFrom ? quantity : 0;
+      await save({ qtyCounted: counted, qtyFrom: null, qtyTo: null });
+      // Someone else changed it meanwhile: never add twice, let a person check
+      if (applied && now !== odoo.qtyTo) {
+        throw refused(`The quantity done was changed in Odoo while this report was being sent (expected ${odoo.qtyTo}, found ${now}). Check it there, then send again.`);
+      }
+      if (counted === wanted) return;
+    }
+
+    const next = round(now + wanted - counted);
+    if (next < 0) throw refused(`Odoo shows only ${now} done on this work order, less than this report. Correct it in Odoo.`);
+    if (wanted > counted && next > wo.qty_production) {
+      throw refused(`Odoo already shows ${now} of ${wo.qty_production} done on this work order; adding ${wanted} would go over. Check the quantity done in Odoo.`);
+    }
+    await save({ qtyFrom: now, qtyTo: next });
+    try {
+      await odooCall('mrp.workorder', 'write', { ids: [workorderId], vals: { qty_produced: next } });
+    } catch (err) {
+      // A clear refusal means nothing changed; otherwise the next try finds out
+      if (!TRANSIENT.includes(classifyError(err))) await save({ qtyFrom: null, qtyTo: null });
+      throw err;
+    }
+    await save({ qtyCounted: wanted, qtyFrom: null, qtyTo: null });
+  });
+
+/**
+ * Takes a cancelled report out of the work order's quantity done. Never throws.
+ * Returns { ok, error, retry }; temporary failures are retried by the timer.
+ */
+export const removeQuantity = async (entry, { admin = null } = {}) => {
+  if (!entry.odoo?.qtyCounted && (entry.odoo?.qtyTo ?? null) === null) return { ok: true };
+  const note = (outcome, detail) => audit({ action: 'sync', outcome, entry: entry._id, employee: entry.employee, admin, odooId: entry.workorderId, detail });
+  try {
+    await syncQuantity(entry, 0);
+    await ProductionEntry.updateOne({ _id: entry._id }, { $set: { 'odoo.lastError': '', 'odoo.errorKind': '' } });
+    await note('ok', `${entry.quantity} taken out of the quantity done of work order ${entry.workorderId}`);
+    return { ok: true };
+  } catch (err) {
+    const error = safeError(err);
+    const errorKind = classifyError(err);
+    await ProductionEntry.updateOne({ _id: entry._id }, { $set: { 'odoo.lastError': error, 'odoo.errorKind': errorKind } }).catch(() => {});
+    await note('failed', `quantity not taken out: ${error}`.slice(0, 500));
+    console.error(`[production] entry ${entry.reference} quantity not taken out (${errorKind}): ${error}`);
+    return { ok: false, error, retry: TRANSIENT.includes(errorKind) };
+  }
+};
+
 const claim = (id) => {
   const now = new Date();
   return ProductionEntry.findOneAndUpdate(
     {
       _id: id,
       status: { $in: ['pending', 'failed'] },
-      'odoo.productivityId': null,
       $or: [{ 'odoo.leaseUntil': null }, { 'odoo.leaseUntil': { $exists: false } }, { 'odoo.leaseUntil': { $lt: now } }],
     },
     { $set: { 'odoo.leaseUntil': new Date(now.getTime() + LEASE_MS), 'odoo.lastAttemptAt': now }, $inc: { 'odoo.attempts': 1 } },
     { new: true }
   );
 };
-
-const TRANSIENT = ['timeout', 'unavailable', 'unknown'];
 
 /** Sends one entry to Odoo. Never throws. Returns { ok, outcome, productivityId, errorKind }. */
 export const syncEntry = async (id, { trigger = 'auto', admin = null } = {}) => {
@@ -202,10 +291,12 @@ export const syncEntry = async (id, { trigger = 'auto', admin = null } = {}) => 
   try {
     const settings = await ProductionSettings.get();
     let outcome = 'created';
-    let productivityId = attempt > 1 ? await findExisting(entry) : null;
+    let productivityId = entry.odoo.productivityId || (attempt > 1 ? await findExisting(entry) : null);
     if (productivityId) outcome = 'linked';
     else [productivityId] = await odooCall('mrp.workcenter.productivity', 'create', { vals_list: [await productivityValues(entry, settings)] });
-    // Only now, with Odoo's id in hand, is the report marked as synced
+    await ProductionEntry.updateOne({ _id: entry._id }, { $set: { 'odoo.productivityId': productivityId } });
+    await syncQuantity(entry, entry.quantity);
+    // Only now, with both confirmed by Odoo, is the report marked as synced
     await ProductionEntry.updateOne(
       { _id: entry._id },
       { $set: { status: 'synced', 'odoo.productivityId': productivityId, 'odoo.syncedAt': new Date(), 'odoo.lastError': '', 'odoo.errorKind': '', 'odoo.nextRetryAt': null }, $unset: { 'odoo.leaseUntil': 1 } }
@@ -231,11 +322,16 @@ export const syncEntry = async (id, { trigger = 'auto', admin = null } = {}) => 
   }
 };
 
-/** Pending entries due for a retry (failed ones wait for a manager, except auth / access errors) */
+/** Pending entries due for a retry (failed ones wait for a manager, except auth / access errors), and cancelled ones still counted in Odoo */
 export const retryPendingProduction = async ({ limit = 50 } = {}) => {
   const now = new Date();
+  const cancelled = await ProductionEntry.find({
+    status: 'voided',
+    'odoo.errorKind': { $in: [...TRANSIENT, 'auth', 'access'] },
+    $or: [{ 'odoo.qtyCounted': { $gt: 0 } }, { 'odoo.qtyTo': { $ne: null } }],
+  }).limit(limit);
+  for (const entry of cancelled) await removeQuantity(entry);
   const due = await ProductionEntry.find({
-    'odoo.productivityId': null,
     'odoo.attempts': { $lt: MAX_ATTEMPTS },
     $and: [
       { $or: [{ status: 'pending' }, { status: 'failed', 'odoo.errorKind': { $in: ['auth', 'access', 'not_configured'] } }] },
