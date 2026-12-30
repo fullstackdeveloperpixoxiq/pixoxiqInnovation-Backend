@@ -11,8 +11,9 @@ import { odooCall } from './odoo.js';
 import { audit } from './production.js';
 
 // Face login for the production kiosk. It only answers "which employee is this?"; it records no
-// attendance. Photos come from Odoo (hr.employee.image_1920) and are never stored: only an
-// encrypted template is kept, and only for employees whose consent HR has recorded.
+// attendance. The face comes from the Odoo photo (hr.employee.image_1920) or, when that is missing or
+// too old, from pictures HR takes with a camera. Neither is stored: only an encrypted template is
+// kept, and only for employees whose consent HR has recorded.
 
 const CHALLENGE_SECONDS = 45;
 const ODOO_WAIT_MS = 5000;
@@ -42,8 +43,8 @@ export const endSessions = (odooEmployeeId) =>
   ProductionEmployee.findOne({ odooEmployeeId }).then((e) => e && KioskSession.updateMany({ employee: e._id, endedAt: null }, { $set: { endedAt: new Date() } }));
 
 // Consent may be withdrawn while a photo is being processed: never save a template after that
-const saveProfile = (id, values) =>
-  FaceProfile.findOneAndUpdate({ odooEmployeeId: id, ...WITH_CONSENT }, { $set: { ...values, checkedAt: new Date() } }, { new: true }).lean();
+const saveProfile = (id, values, filter = {}) =>
+  FaceProfile.findOneAndUpdate({ odooEmployeeId: id, ...WITH_CONSENT, ...filter }, { $set: { ...values, checkedAt: new Date() } }, { new: true }).lean();
 
 const templateFromPhoto = async (buffer) => {
   const img = await decodeImage(buffer);
@@ -55,12 +56,28 @@ const templateFromPhoto = async (buffer) => {
   return { status: 'ready', vector: await embedFace(img, faces[0]) };
 };
 
+// Unreadable templates are left out, so HR can still open the page and enroll again
+const readTemplates = (rows) => {
+  const known = [];
+  for (const row of rows.filter((r) => r.template)) {
+    try {
+      known.push({ id: row.odooEmployeeId, vector: open(row) });
+    } catch (err) {
+      console.error('[face] unreadable template:', err.message);
+    }
+  }
+  return known;
+};
+
 const readEmployee = async (id, fields) =>
   (await odooCall('hr.employee', 'search_read', { domain: [['id', '=', id]], fields, limit: 1, context: { active_test: false } }))[0];
 
+export const isActiveInOdoo = async (id) => Boolean((await readEmployee(id, ['active']))?.active);
+
 /**
  * Checks one consenting employee against Odoo: archived employees lose their template, a changed
- * photo gives a new one. Throws when Odoo cannot be reached. Returns the saved row.
+ * photo gives a new one (a face recorded with the camera is kept). Throws when Odoo cannot be
+ * reached. Returns the saved row.
  */
 export const refreshProfile = async (row, { force = false } = {}) => {
   const id = row.odooEmployeeId;
@@ -71,17 +88,22 @@ export const refreshProfile = async (row, { force = false } = {}) => {
     // Back in Odoo later = HR records consent again
     return saveProfile(id, { ...NO_TEMPLATE, status: 'inactive', consentAt: null });
   }
+  // The other kind may be saved while this runs: never write over it
+  if (row.source === 'camera') {
+    return saveProfile(id, { status: row.modelVersion === MODEL_VERSION ? 'ready' : 'outdated', odooWriteDate: employee.write_date }, { source: 'camera' });
+  }
+  const save = (values) => saveProfile(id, values, { source: { $ne: 'camera' } });
   const current = row.status === 'ready' && row.modelVersion === MODEL_VERSION && !force;
-  if (current && row.odooWriteDate === employee.write_date) return saveProfile(id, { status: 'ready' });
+  if (current && row.odooWriteDate === employee.write_date) return save({ status: 'ready' });
 
   const { image_1920: image } = await readEmployee(id, ['image_1920']);
   const photo = image ? Buffer.from(image, 'base64') : null;
   const photoHash = photo && crypto.createHash('sha256').update(photo).digest('hex');
-  if (current && photoHash === row.photoHash) return saveProfile(id, { odooWriteDate: employee.write_date });
+  if (current && photoHash === row.photoHash) return save({ odooWriteDate: employee.write_date });
 
   const { status, vector } = await templateFromPhoto(photo);
-  const changes = vector ? { template: seal(id, vector), modelVersion: MODEL_VERSION, photoHash: photoHash, enrolledAt: new Date() } : NO_TEMPLATE;
-  return saveProfile(id, { ...changes, status, odooWriteDate: employee.write_date });
+  const changes = vector ? { template: seal(id, vector), modelVersion: MODEL_VERSION, photoHash, enrolledAt: new Date() } : NO_TEMPLATE;
+  return save({ ...changes, status, odooWriteDate: employee.write_date });
 };
 
 /** All consenting employees, one by one (runs with the regular Odoo sync) */
@@ -104,7 +126,7 @@ export const refreshAllProfiles = async (options) => {
 export const enrollProfile = async (id, { by, note }) => {
   const row = await FaceProfile.findOneAndUpdate(
     { odooEmployeeId: id },
-    { $set: { consentAt: new Date(), consentBy: by, consentNote: note, enabled: true } },
+    { $set: { consentAt: new Date(), consentBy: by, consentNote: note, enabled: true, source: 'odoo' } },
     { upsert: true, new: true }
   ).lean();
   return refreshProfile(row, { force: true });
@@ -116,16 +138,9 @@ export const setProfileEnabled = (id, enabled) =>
 /** Consent withdrawn: everything about this employee's face is deleted (the audit log keeps the event) */
 export const deleteProfile = (id) => FaceProfile.findOneAndDelete({ odooEmployeeId: id }).lean();
 
-/** Pairs of employees whose Odoo photos look like the same person (neither can use face login) */
+/** Pairs of employees whose faces look like the same person (neither can use face login) */
 export const findLookalikes = (rows) => {
-  const known = [];
-  for (const row of rows.filter((r) => r.template)) {
-    try {
-      known.push({ id: row.odooEmployeeId, vector: open(row) });
-    } catch (err) {
-      console.error('[face] unreadable template:', err.message); // HR can still open the page and re-enroll
-    }
-  }
+  const known = readTemplates(rows);
   const pairs = new Map();
   for (const a of known) for (const b of known) if (a !== b && similarity(a.vector, b.vector) >= env.face.threshold) pairs.set(a.id, b.id);
   return pairs;
@@ -183,6 +198,35 @@ const readFrames = async (frames) => {
   const sum = vectors[0].map((_, i) => vectors.reduce((s, v) => s + v[i], 0));
   const length = Math.hypot(...sum);
   return sum.map((n) => n / length);
+};
+
+/**
+ * Records consent and builds the template from camera pictures HR took of the employee. They pass the
+ * same checks as a sign-in. Refused when the face already belongs to someone else; an earlier
+ * template stays in use until a new recording succeeds.
+ */
+export const recordProfile = async (id, { by, note, frames }) => {
+  const vector = await readFrames(frames);
+  const others = readTemplates(await FaceProfile.find({ odooEmployeeId: { $ne: id }, template: { $ne: null }, modelVersion: MODEL_VERSION }).lean());
+  const [same] = others.map((o) => ({ id: o.id, score: similarity(vector, o.vector) })).sort((a, b) => b.score - a.score);
+  if (same?.score >= env.face.threshold) throw Object.assign(refuse('duplicate', 409, 'This face belongs to another employee'), { sameAs: same.id });
+
+  const now = new Date();
+  const before = await getProfile(id);
+  const values = {
+    consentAt: now,
+    consentBy: by,
+    consentNote: note,
+    enabled: before?.consentAt ? before.enabled : true, // recording again does not undo HR's switch
+    source: 'camera',
+    template: seal(id, vector),
+    modelVersion: MODEL_VERSION,
+    photoHash: null,
+    status: 'ready',
+    enrolledAt: now,
+    checkedAt: now,
+  };
+  return FaceProfile.findOneAndUpdate({ odooEmployeeId: id }, { $set: values }, { upsert: true, new: true }).lean();
 };
 
 const inTime = (promise) => {

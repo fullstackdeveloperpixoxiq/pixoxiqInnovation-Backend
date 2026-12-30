@@ -11,6 +11,7 @@ router.get('/', c.listFaceAccess);
 router.get('/events', c.listEvents);
 router.post('/refresh', c.refreshAll);
 router.post('/:id/enroll', c.enroll);
+router.post('/:id/record', c.record);
 router.post('/:id/refresh', c.refreshOne);
 router.patch('/:id', c.setEnabled);
 router.delete('/:id', c.withdrawConsent);

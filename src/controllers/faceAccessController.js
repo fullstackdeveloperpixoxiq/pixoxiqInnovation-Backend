@@ -4,7 +4,7 @@ import { sniffImageType } from '../middleware/upload.js';
 import ProductionAudit from '../models/ProductionAudit.js';
 import ProductionEmployee from '../models/ProductionEmployee.js';
 import ProductionSettings from '../models/ProductionSettings.js';
-import { deleteProfile, endSessions, enrollProfile, findLookalikes, getProfile, listProfiles, refreshAllProfiles, refreshProfile, setProfileEnabled } from '../services/faceLogin.js';
+import { deleteProfile, endSessions, enrollProfile, findLookalikes, getProfile, isActiveInOdoo, listProfiles, recordProfile, refreshAllProfiles, refreshProfile, setProfileEnabled } from '../services/faceLogin.js';
 import { isOdooEnabled, odooCall, odooRecordUrl } from '../services/odoo.js';
 import { audit, safeError, syncEmployeesFromOdoo } from '../services/production.js';
 import ApiError from '../utils/ApiError.js';
@@ -26,6 +26,15 @@ const STATUS_TEXT = {
   multiple_faces: 'the Odoo photo shows more than one face',
   low_quality: 'the face in the Odoo photo is too small or turned away',
   inactive: 'the employee is archived in Odoo',
+  outdated: 'the face must be recorded again with the camera',
+};
+
+// For HR, who is holding the camera (the sign-in messages speak to the employee)
+const RECORD_TEXT = {
+  bad_frames: 'The camera pictures could not be read. Please try again.',
+  no_face: 'The face was not clear enough. Come closer, look straight at the camera and try again.',
+  multiple_faces: 'More than one face was seen. Only the employee may be in the picture.',
+  not_live: 'A live face could not be confirmed. Use even light, keep still and try again. A printed photo or a screen is not accepted.',
 };
 
 // Odoo problems become a clear message, not a server error
@@ -88,6 +97,7 @@ export const listFaceAccess = asyncHandler(async (req, res) => {
           consentBy: p?.consentBy || '',
           consentNote: p?.consentNote || '',
           status: p?.status || 'not_enrolled',
+          source: p?.source || 'odoo',
           enabled: Boolean(p?.consentAt && p.enabled),
           enrolledAt: p?.enrolledAt || null,
           checkedAt: p?.checkedAt || null,
@@ -98,19 +108,55 @@ export const listFaceAccess = asyncHandler(async (req, res) => {
   });
 });
 
-export const enroll = asyncHandler(async (req, res) => {
-  const employee = await findEmployee(req.params.id);
+// Checked before any picture is read
+const readConsent = (req, employee) => {
   if (!employee.odooActive) throw ApiError.badRequest('This employee is archived in Odoo');
   if (req.body.consent !== true) throw ApiError.badRequest('Record the employee’s consent first', { consent: 'Required' });
   const note = String(req.body.note || '').trim().slice(0, 300);
   if (note.length < 5) throw ApiError.badRequest('Say where the signed consent is kept', { note: 'Required' });
+  return note;
+};
+
+const turnKioskOn = async (req, employee) => {
+  if (employee.kioskEnabled) return;
+  await ProductionEmployee.updateOne({ _id: employee._id }, { $set: { kioskEnabled: true } });
+  await audit({ action: 'employee_update', employee: employee._id, admin: req.admin._id, detail: 'kiosk enabled (face login enrolment)', ip: req.ip });
+};
+
+export const enroll = asyncHandler(async (req, res) => {
+  const employee = await findEmployee(req.params.id);
+  const note = readConsent(req, employee);
   // Recorded before any photo is read
   await audit({ action: 'face_consent', employee: employee._id, admin: req.admin._id, detail: note, ip: req.ip });
-  if (!employee.kioskEnabled) {
-    await ProductionEmployee.updateOne({ _id: employee._id }, { $set: { kioskEnabled: true } });
-    await audit({ action: 'employee_update', employee: employee._id, admin: req.admin._id, detail: 'kiosk enabled (face login enrolment)', ip: req.ip });
-  }
+  await turnKioskOn(req, employee);
   send(res, await fromOdoo(() => enrollProfile(employee.odooEmployeeId, { by: req.admin.name, note })));
+});
+
+// No photo in Odoo, or an old one: HR takes pictures of the employee instead. HR only, never on the
+// kiosk itself, where anyone could register their own face under someone else's name.
+export const record = asyncHandler(async (req, res) => {
+  const employee = await findEmployee(req.params.id);
+  const note = readConsent(req, employee);
+  if (!isEncryptionConfigured()) throw new ApiError(409, 'Face login needs AI_ENCRYPTION_KEY on the server');
+  const id = employee.odooEmployeeId;
+  if (!(await fromOdoo(() => isActiveInOdoo(id)))) throw ApiError.badRequest('This employee is archived in Odoo');
+  const before = await getProfile(id);
+  const log = (outcome, detail) => audit({ action: 'face_record', outcome, employee: employee._id, admin: req.admin._id, detail, ip: req.ip });
+  let profile;
+  try {
+    profile = await recordProfile(id, { by: req.admin.name, note, frames: req.body.frames });
+  } catch (err) {
+    if (!err.reason) throw err;
+    const other = err.sameAs && ((await ProductionEmployee.findOne({ odooEmployeeId: err.sameAs }).lean())?.name || 'another employee');
+    await log(err.reason, other ? `same face as ${other}` : err.detail);
+    // Never 401: the admin panel would sign HR out
+    if (other) throw new ApiError(409, `This face is already registered for ${other}. Check that the right employee is selected and that the face on file for ${other} is really theirs.`);
+    throw new ApiError(422, RECORD_TEXT[err.reason] || err.message);
+  }
+  await log('ok', note);
+  // Recording again leaves the production manager's kiosk switch alone
+  if (!before?.consentAt) await turnKioskOn(req, employee);
+  send(res, profile);
 });
 
 export const refreshOne = asyncHandler(async (req, res) => {

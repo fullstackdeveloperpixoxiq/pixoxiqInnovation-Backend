@@ -8,6 +8,8 @@ const faceProfileSchema = new mongoose.Schema({
   consentBy: String,
   consentNote: String,
   enabled: { type: Boolean, default: true },
+  // Where the template comes from: the photo in Odoo, or pictures HR took with a camera
+  source: { type: String, enum: ['odoo', 'camera'], default: 'odoo' },
   template: String,
   modelVersion: String,
   photoHash: String,

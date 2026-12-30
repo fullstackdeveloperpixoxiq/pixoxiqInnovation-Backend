@@ -83,7 +83,7 @@ const { default: ProductionEmployee } = await import('../src/models/ProductionEm
 const { default: ProductionEntry } = await import('../src/models/ProductionEntry.js');
 const { default: ProductionSettings } = await import('../src/models/ProductionSettings.js');
 const { loadOdooConnection } = await import('../src/services/odoo.js');
-const { refreshAllProfiles } = await import('../src/services/faceLogin.js');
+const { refreshAllProfiles, refreshProfile } = await import('../src/services/faceLogin.js');
 
 // ---------- Helpers ----------
 
@@ -112,6 +112,7 @@ let clock = 0;
 const setPhoto = (id, image) => Object.assign(odooEmployee(id), { image_1920: image, write_date: `2026-12-24 10:00:${String((clock += 1)).padStart(2, '0')}` });
 const mongoId = async (odooEmployeeId) => (await ProductionEmployee.findOne({ odooEmployeeId })).id;
 const enroll = async (id, body = { consent: true, note: 'Signed form, HR file' }, token = hr) => raw('POST', `/face-access/${await mongoId(id)}/enroll`, { token, body });
+const record = async (id, frames, body = { consent: true, note: 'Signed form, HR file' }, token = hr) => raw('POST', `/face-access/${await mongoId(id)}/record`, { token, body: { ...body, frames } });
 const access = async (id) => {
   const employeeId = await mongoId(id);
   return (await raw('GET', '/face-access', { token: hr })).body.data.employees.find((e) => e.id === employeeId);
@@ -316,6 +317,113 @@ describe('Odoo is the authority', () => {
       assert.equal((await enroll(MEERA)).status, 502);
       assert.equal((await access(MEERA)).hasPhoto, null);
     });
+  });
+});
+
+describe('face recorded with the camera', () => {
+  test('an employee without an Odoo photo is recorded by HR and can sign in', async () => {
+    const res = await record(503, film({ arjun: 1 }));
+    assert.equal(res.status, 200, res.text);
+    assert.equal(res.body.data.status, 'ready');
+    const row = await access(503);
+    assert.deepEqual([row.hasPhoto, row.status, row.source, row.enabled], [false, 'ready', 'camera', true]);
+    assert.equal((await showFace({ arjun: 1 })).status, 200);
+    assert.equal(await ProductionAudit.countDocuments({ action: 'face_record', outcome: 'ok' }), 1);
+  });
+
+  test('an old Odoo photo is replaced, and no Odoo sync, photo change or refresh brings it back', async () => {
+    setPhoto(RAVI, photo({ looks: { ravi: 0.3, stranger: 1 } }));
+    await enroll(RAVI);
+    refused(await showFace({ ravi: 1 }), 'not_recognized');
+    assert.equal((await record(RAVI, film({ ravi: 1 }))).status, 200);
+    for (const image of [photo({ looks: { stranger: 1 } }), false]) {
+      setPhoto(RAVI, image);
+      await refreshAllProfiles({ force: true });
+      assert.equal((await raw('POST', `/face-access/${await mongoId(RAVI)}/refresh`, { token: hr })).body.data.status, 'ready');
+      assert.equal((await showFace({ ravi: 1 })).status, 200);
+    }
+    refused(await showFace({ stranger: 1 }), 'not_recognized');
+  });
+
+  test('a photo refresh that was already running does not overwrite the recorded face', async () => {
+    await enroll(RAVI);
+    const stale = await FaceProfile.findOne({ odooEmployeeId: RAVI }).lean();
+    setPhoto(RAVI, photo({ looks: { stranger: 1 } }));
+    await record(RAVI, film({ ravi: 1 }));
+    assert.equal(await refreshProfile(stale, { force: true }), null);
+    assert.equal((await showFace({ ravi: 1 })).status, 200);
+  });
+
+  test('unusable pictures are refused without signing HR out, and the earlier face keeps working', async () => {
+    await enroll(RAVI);
+    const cases = [
+      ['not_live', film({ ravi: 1 }, { live: 0.1 })],
+      ['no_face', film({ ravi: 1 }, { turn: 0.6 })],
+      ['no_face', film({ ravi: 1 }, { width: 40 })],
+      ['multiple_faces', [1, 2, 3].map(() => photo({ looks: { ravi: 1 } }, { looks: { arjun: 1 } }))],
+      ['not_live', [...film({ ravi: 1 }).slice(1), photo({ looks: { arjun: 1 } })]],
+      ['bad_frames', undefined],
+    ];
+    for (const [reason, frames] of cases) {
+      assert.equal((await record(RAVI, frames)).status, 422, reason);
+      assert.equal((await ProductionAudit.findOne({ action: 'face_record' }).sort('-_id')).outcome, reason);
+    }
+    assert.equal((await access(RAVI)).source, 'odoo');
+    assert.equal((await showFace({ ravi: 1 })).status, 200);
+  });
+
+  test('a face that belongs to another employee is refused and HR is told whose it is', async () => {
+    await enroll(RAVI);
+    const res = await record(503, film({ ravi: 1 }));
+    assert.equal(res.status, 409);
+    assert.match(res.body.message, /Ravi Kumar/);
+    assert.equal(await FaceProfile.countDocuments({ odooEmployeeId: 503 }), 0);
+    assert.equal((await record(RAVI, film({ ravi: 1 }))).status, 200); // their own face is fine
+  });
+
+  test('needs consent, HR access and an employee who is active in Odoo', async () => {
+    assert.equal((await record(503, film({ arjun: 1 }), { consent: false, note: 'Signed form' })).status, 400);
+    assert.equal((await record(503, film({ arjun: 1 }), { consent: true, note: '' })).status, 400);
+    assert.equal((await record(503, film({ arjun: 1 }), undefined, manager)).status, 403);
+    assert.equal((await record(503, film({ arjun: 1 }), undefined, null)).status, 401);
+    fakeOdoo.state.mode = 'down';
+    assert.equal((await quietly(() => record(503, film({ arjun: 1 })))).status, 502);
+    fakeOdoo.state.mode = 'ok';
+    odooEmployee(503).active = false;
+    assert.equal((await record(503, film({ arjun: 1 }))).status, 400);
+    assert.equal(await FaceProfile.countDocuments(), 0);
+  });
+
+  test('archived in Odoo: the recorded face is deleted too', async () => {
+    await record(503, film({ arjun: 1 }));
+    odooEmployee(503).active = false;
+    await refreshAllProfiles();
+    const row = await FaceProfile.findOne().lean();
+    assert.deepEqual([row.template, row.consentAt, row.status], [null, null, 'inactive']);
+  });
+
+  test('recording again keeps the HR and kiosk switches; a new face model asks for a new recording', async () => {
+    await record(503, film({ arjun: 1 }));
+    const id = await mongoId(503);
+    await raw('PATCH', `/face-access/${id}`, { token: hr, body: { enabled: false } });
+    await raw('PATCH', `/production/employees/${id}`, { token: manager, body: { kioskEnabled: false } });
+    await record(503, film({ arjun: 1 }));
+    const row = await access(503);
+    assert.deepEqual([row.enabled, row.kioskEnabled], [false, false]);
+    await FaceProfile.updateOne({}, { $set: { modelVersion: 'older' } });
+    await refreshAllProfiles();
+    assert.equal((await access(503)).status, 'outdated');
+  });
+
+  test('the template is encrypted, the pictures are not stored and nothing is written to Odoo', async () => {
+    const frames = film({ arjun: 1 });
+    const res = await record(503, frames);
+    const row = await FaceProfile.findOne().lean();
+    assert.match(row.template, /^v1:/);
+    const list = await raw('GET', '/face-access', { token: hr });
+    for (const { text } of [res, list]) assert.ok(!text.includes(row.template));
+    assert.ok(!JSON.stringify([row, await ProductionAudit.find().lean()]).includes(frames[0]));
+    for (const c of fakeOdoo.state.calls) assert.match(c, /^hr\.employee\.(search_read|fields_get)$/);
   });
 });
 
