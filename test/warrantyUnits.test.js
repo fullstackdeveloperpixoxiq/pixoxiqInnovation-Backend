@@ -184,10 +184,21 @@ describe('creating IDs', () => {
     assert.deepEqual(body.data.warranty, { period: 6, unit: 'months' });
   });
 
+  test('a set takes its own warranty period and invoice / PO number', async () => {
+    const plain = await Product.create({ name: 'Charger', sku: 'CH-1' });
+    const run = await createRun({ productId: plain.id, quantity: 1, dealer: 'City Mobiles', referenceNo: 'PO-55', warranty: { period: 2, unit: 'years' } });
+    const { data } = (await call('GET', `/u/${run.codes[0]}`)).body;
+    assert.deepEqual(data.warranty, { period: 2, unit: 'years' });
+    assert.equal(data.referenceNo, 'PO-55');
+    assert.equal((await call('GET', '/runs?search=PO-55')).body.data.length, 1);
+    const started = await call('POST', `/u/${run.codes[0]}/start`, { body: { saleDate: '2026-01-10' }, auth: sales });
+    assert.equal(started.body.data.warrantyEnd, '2028-01-10');
+  });
+
   test('bad input creates nothing', async () => {
     const before_ = await WarrantyUnit.countDocuments();
     const noWarranty = await Product.create({ name: 'Cable', sku: 'CB-1' });
-    for (const bad of [{ quantity: 0 }, { quantity: 1001 }, { quantity: 1.5 }, { quantity: 'x' }, { productId: '' }, { productId: { $ne: null } }, { productId: noWarranty.id }, { dispatchDate: '2026-02-30' }, { dispatchDate: addDays(today(), 1) }, { batchNo: 'x'.repeat(61) }]) {
+    for (const bad of [{ quantity: 0 }, { quantity: 1001 }, { quantity: 1.5 }, { quantity: 'x' }, { productId: '' }, { productId: { $ne: null } }, { productId: noWarranty.id }, { dispatchDate: '2026-02-30' }, { dispatchDate: addDays(today(), 1) }, { batchNo: 'x'.repeat(61) }, { referenceNo: 'x'.repeat(61) }, { warranty: null }, { warranty: { period: 0, unit: 'months' } }, { warranty: { period: 1.5, unit: 'months' } }, { warranty: { period: 6, unit: 'weeks' } }]) {
       const res = await call('POST', '/runs', { body: { productId: product.id, quantity: 2, ...bad } });
       assert.equal(res.status, 400, JSON.stringify(bad));
     }
@@ -270,7 +281,7 @@ describe('public page', () => {
   };
 
   test('shop staff start a warranty without an account, once, and no private details come back', async () => {
-    const { codes } = await createRun({ dealer: 'Secret Dealer' });
+    const { codes } = await createRun({ dealer: 'Secret Dealer', referenceNo: 'PO-SECRET' });
     assert.equal((await pub('GET', codes[0])).body.data.status, 'not_started');
     for (const bad of [{ saleDate: today() }, { shopName: 'City', saleDate: addDays(today(), 1) }, { shopName: { $ne: 1 }, saleDate: today() }]) {
       assert.equal((await pub('POST', `${codes[0]}/start`, bad)).status, 400, JSON.stringify(bad));
@@ -281,7 +292,7 @@ describe('public page', () => {
     assert.equal(res.body.data.status, 'in');
     assert.equal((await pub('POST', `${codes[0]}/start`, body)).status, 409);
     const seen = JSON.stringify([res.body, (await pub('GET', codes[0])).body]);
-    for (const secret of ['Anu', '9847000000', 'INV-9', 'City Mobiles', 'Secret Dealer', 'B-12']) assert.equal(seen.includes(secret), false, secret);
+    for (const secret of ['Anu', '9847000000', 'INV-9', 'City Mobiles', 'Secret Dealer', 'PO-SECRET', 'B-12']) assert.equal(seen.includes(secret), false, secret);
     const { data } = (await call('GET', `/u/${codes[0]}`)).body;
     assert.equal(data.startedByName, 'City Mobiles (public page)');
     assert.equal(data.customerName, 'Anu');
@@ -319,10 +330,11 @@ describe('corrections and dispatch', () => {
     const sold = addDays(today(), -4);
     await call('POST', `/u/${run.codes[0]}/start`, { body: { saleDate: sold } });
     assert.equal((await call('PATCH', `/runs/${run.id}/dispatch`, { body: { dispatchDate: today(), dealer: 'City Mobiles' } })).status, 400);
-    assert.equal((await call('PATCH', `/runs/${run.id}/dispatch`, { body: { dispatchDate: sold, dealer: 'City Mobiles' } })).status, 200);
+    assert.equal((await call('PATCH', `/runs/${run.id}/dispatch`, { body: { dispatchDate: sold, dealer: 'City Mobiles', referenceNo: 'INV-88' } })).status, 200);
     const { data } = (await call('GET', `/u/${run.codes[2]}`)).body;
     assert.equal(data.dispatchDate, sold);
     assert.equal(data.dealer, 'City Mobiles');
+    assert.equal(data.referenceNo, 'INV-88');
   });
 });
 

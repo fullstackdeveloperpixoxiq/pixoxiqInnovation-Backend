@@ -31,7 +31,8 @@ const warrantyUnitSchema = new mongoose.Schema(
       unit: { type: String, enum: ['days', 'months', 'years'], required: true },
     },
     dispatchDate: { type: String, default: null },
-    dealer: { type: String, default: '' },
+    dealer: { type: String, default: '' }, // shown as "Customer" of the shipment
+    referenceNo: { type: String, default: '' }, // invoice / PO number of the shipment
 
     // Set when the warranty is started at the sale
     saleDate: { type: String, default: null },

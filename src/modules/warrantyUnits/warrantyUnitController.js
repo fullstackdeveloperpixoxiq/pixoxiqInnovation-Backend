@@ -52,6 +52,7 @@ const view = (unit, admin) => {
     warranty: u.warranty,
     dispatchDate: u.dispatchDate,
     dealer: u.dealer,
+    referenceNo: u.referenceNo,
     saleDate: u.saleDate,
     warrantyEnd: u.warrantyEnd,
     startedAt: u.startedAt,
@@ -91,7 +92,7 @@ export const listUnits = asyncHandler(async (req, res) => {
   const code = parseCode(req.query.search);
   const search = code && (await WarrantyUnit.exists({ code })) ? code : req.query.search;
   const { filter, page, limit, skip } = buildListQuery({ ...req.query, search }, {
-    searchFields: ['code', 'productName', 'sku', 'batchNo', 'dealer', 'customerName', 'customerPhone', 'invoiceNo'],
+    searchFields: ['code', 'productName', 'sku', 'batchNo', 'dealer', 'referenceNo', 'customerName', 'customerPhone', 'invoiceNo'],
     filterFields: ['run'],
   });
   const where = { $and: [filter, scope, statusFilter(status, day)] };
@@ -198,7 +199,7 @@ export const listProducts = asyncHandler(async (req, res) => {
 // GET /api/warranty-units/runs
 export const listRuns = asyncHandler(async (req, res) => {
   const { items, pagination } = await paginate(WarrantyRun, { ...req.query, sort: undefined }, {
-    searchFields: ['productName', 'sku', 'batchNo', 'dealer'],
+    searchFields: ['productName', 'sku', 'batchNo', 'dealer', 'referenceNo'],
     defaultSort: '-createdAt',
   });
   const started = await WarrantyUnit.aggregate([
@@ -226,10 +227,26 @@ const dispatchFrom = (body) => {
   const dispatchDate = body?.dispatchDate || null;
   if (dispatchDate && !isDateKey(dispatchDate)) throw ApiError.badRequest('Enter a valid dispatch date');
   if (dispatchDate && dispatchDate > today()) throw ApiError.badRequest('The dispatch date cannot be in the future');
-  return { dispatchDate, dealer: text(body?.dealer, 150, 'Dealer name') };
+  return {
+    dispatchDate,
+    dealer: text(body?.dealer, 150, 'Customer name'),
+    referenceNo: text(body?.referenceNo, 60, 'Invoice / PO number'),
+  };
 };
 
-// POST /api/warranty-units/runs  { productId, quantity, batchNo?, dispatchDate?, dealer? }
+// The period entered for this set, or the product's own when none is sent
+const warrantyFrom = (body, product) => {
+  if (body.warranty === undefined) {
+    if (!(product.warranty?.period > 0)) throw ApiError.badRequest(`"${product.name}" has no warranty period. Enter one.`);
+    return { period: product.warranty.period, unit: product.warranty.unit };
+  }
+  const { period, unit } = body.warranty || {};
+  if (!Number.isInteger(period) || period < 1 || period > 1200) throw ApiError.badRequest('Warranty must be a whole number from 1 to 1200');
+  if (!['days', 'months', 'years'].includes(unit)) throw ApiError.badRequest('Choose days, months or years');
+  return { period, unit };
+};
+
+// POST /api/warranty-units/runs  { productId, quantity, batchNo?, dispatchDate?, dealer?, referenceNo?, warranty?: { period, unit } }
 export const createRun = asyncHandler(async (req, res) => {
   const quantity = Number(req.body?.quantity);
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_PER_RUN) {
@@ -238,13 +255,12 @@ export const createRun = asyncHandler(async (req, res) => {
   if (typeof req.body.productId !== 'string' || !req.body.productId) throw ApiError.badRequest('Choose a product');
   const product = await Product.findById(req.body.productId);
   if (!product) throw ApiError.badRequest('Choose a product');
-  if (!(product.warranty?.period > 0)) throw ApiError.badRequest(`"${product.name}" has no warranty period. Set it in Products first.`);
 
   const shared = {
     productName: product.name,
     sku: product.sku,
     batchNo: text(req.body.batchNo, 60, 'Batch number'),
-    warranty: { period: product.warranty.period, unit: product.warranty.unit },
+    warranty: warrantyFrom(req.body, product),
     ...dispatchFrom(req.body),
   };
   const run = await WarrantyRun.create({ ...shared, product: product._id, quantity, createdBy: req.admin._id, createdByName: req.admin.name });
@@ -268,7 +284,7 @@ export const createRun = asyncHandler(async (req, res) => {
   res.status(201).json({ success: true, message: `${quantity} warranty ID(s) created`, data: { ...run.toJSON(), started: 0 } });
 });
 
-// PATCH /api/warranty-units/runs/:id/dispatch  { dispatchDate, dealer }
+// PATCH /api/warranty-units/runs/:id/dispatch  { dispatchDate, dealer, referenceNo }
 export const setDispatch = asyncHandler(async (req, res) => {
   const run = await findRun(req.params.id);
   const dispatch = dispatchFrom(req.body);
