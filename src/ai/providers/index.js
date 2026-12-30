@@ -16,5 +16,5 @@ export const getAdapter = (name) => {
   return adapter;
 };
 
-export { PROVIDERS, getProvider, publicCatalog } from './catalog.js';
+export { getProvider, publicCatalog } from './catalog.js';
 export { ProviderError } from './http.js';
