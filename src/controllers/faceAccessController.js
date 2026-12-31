@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { isEncryptionConfigured } from '../ai/crypto.js';
+import { loadModels } from '../face/engine.js';
 import { sniffImageType } from '../middleware/upload.js';
 import ProductionAudit from '../models/ProductionAudit.js';
 import ProductionEmployee from '../models/ProductionEmployee.js';
@@ -65,6 +66,8 @@ const readPhotos = async () => {
 };
 
 export const listFaceAccess = asyncHandler(async (req, res) => {
+  // HR may record a face next
+  if (isEncryptionConfigured()) loadModels().catch((err) => console.error('[face] models not loaded:', err.message));
   const [employees, settings, profiles, photos] = await Promise.all([
     ProductionEmployee.find({}).sort('name').lean(),
     ProductionSettings.get(),
@@ -139,12 +142,16 @@ export const record = asyncHandler(async (req, res) => {
   const note = readConsent(req, employee);
   if (!isEncryptionConfigured()) throw new ApiError(409, 'Face login needs AI_ENCRYPTION_KEY on the server');
   const id = employee.odooEmployeeId;
-  if (!(await fromOdoo(() => isActiveInOdoo(id)))) throw ApiError.badRequest('This employee is archived in Odoo');
+  // Odoo answers while the pictures are read
+  const allowed = fromOdoo(() => isActiveInOdoo(id)).then((active) => {
+    if (!active) throw ApiError.badRequest('This employee is archived in Odoo');
+  });
+  allowed.catch(() => {}); // reported by recordProfile
   const before = await getProfile(id);
   const log = (outcome, detail) => audit({ action: 'face_record', outcome, employee: employee._id, admin: req.admin._id, detail, ip: req.ip });
   let profile;
   try {
-    profile = await recordProfile(id, { by: req.admin.name, note, frames: req.body.frames });
+    profile = await recordProfile(id, { by: req.admin.name, note, frames: req.body.frames, allowed });
   } catch (err) {
     if (!err.reason) throw err;
     const other = err.sameAs && ((await ProductionEmployee.findOne({ odooEmployeeId: err.sameAs }).lean())?.name || 'another employee');

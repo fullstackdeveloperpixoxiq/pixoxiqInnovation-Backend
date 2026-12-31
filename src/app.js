@@ -29,6 +29,8 @@ const corsOptions = {
     return callback(null, false);
   },
   credentials: true,
+  // Browsers ask before every request otherwise, which doubles the wait on slow connections
+  maxAge: 7200,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   // X-Chat-Session: anonymous AI assistant session token sent by the public website
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'X-Chat-Session', 'X-Chat-Email', 'Idempotency-Key', 'X-Enquiry-Token', 'X-Kiosk-Device', 'X-Kiosk-Session'],

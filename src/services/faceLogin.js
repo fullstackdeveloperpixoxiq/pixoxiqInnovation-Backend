@@ -182,19 +182,26 @@ export const matchFace = (vector, rows) => {
 // Pictures of one person facing the camera -> their template (the average, so one poor picture matters less)
 // shortcut: photos and screens are only caught by the anti-spoofing models, add an active check
 // (blink or head turn) if someone gets in with a picture or video
-const readFrames = async (frames) => {
+// `onFirst` gets the template of the first live picture, before the others are ready
+const readFrames = async (frames, onFirst = () => {}) => {
   if (!Array.isArray(frames) || frames.length !== FRAMES || frames.some((f) => typeof f !== 'string')) throw REFUSALS.bad_frames();
-  const vectors = [];
-  let live = 0;
-  for (const frame of frames) {
+  let first = true;
+  const read = async (frame) => {
     const img = await decodeImage(Buffer.from(frame, 'base64'));
     if (!img) throw REFUSALS.bad_frames();
     const faces = await detectFaces(img);
     if (faces.length > 1) throw REFUSALS.multiple_faces();
     if (!faces.length || faces[0].width < MIN_CAMERA_FACE || Math.abs(headTurn(faces[0])) > FACING) throw REFUSALS.no_face();
-    live += (await liveness(img, faces[0])) / FRAMES;
-    vectors.push(await embedFace(img, faces[0]));
-  }
+    const [live, vector] = await Promise.all([liveness(img, faces[0]), embedFace(img, faces[0])]);
+    if (first && live >= env.face.liveness) {
+      first = false;
+      onFirst(vector);
+    }
+    return { live, vector };
+  };
+  const pictures = await Promise.all(frames.map(read));
+  const vectors = pictures.map((p) => p.vector);
+  const live = pictures.reduce((sum, p) => sum + p.live, 0) / FRAMES;
   if (live < env.face.liveness) throw REFUSALS.not_live(`live score ${live.toFixed(2)}, needs ${env.face.liveness}`);
   if (vectors.some((v) => similarity(v, vectors[0]) < SAME_PERSON)) throw REFUSALS.not_live('the pictures do not show the same person');
   const sum = vectors[0].map((_, i) => vectors.reduce((s, v) => s + v[i], 0));
@@ -205,10 +212,11 @@ const readFrames = async (frames) => {
 /**
  * Records consent and builds the template from camera pictures HR took of the employee. They pass the
  * same checks as a sign-in. Refused when the face already belongs to someone else; an earlier
- * template stays in use until a new recording succeeds.
+ * template stays in use until a new recording succeeds. `allowed` is a check that runs meanwhile:
+ * nothing is saved when it fails.
  */
-export const recordProfile = async (id, { by, note, frames }) => {
-  const vector = await readFrames(frames);
+export const recordProfile = async (id, { by, note, frames, allowed }) => {
+  const [vector] = await Promise.all([readFrames(frames), allowed]);
   const others = readTemplates(await FaceProfile.find({ odooEmployeeId: { $ne: id }, template: { $ne: null }, modelVersion: MODEL_VERSION }).lean());
   const [same] = others.map((o) => ({ id: o.id, score: similarity(vector, o.vector) })).sort((a, b) => b.score - a.score);
   if (same?.score >= env.face.threshold) throw Object.assign(refuse('duplicate', 409, 'This face belongs to another employee'), { sameAs: same.id });
@@ -236,14 +244,25 @@ const inTime = (promise) => {
   return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Odoo took too long')), ODOO_WAIT_MS); })]).finally(() => clearTimeout(timer));
 };
 
-// Checks around every face sign-in. `identify` finds the profile: { row, score, stillMatches(fresh) }
+// Checks around every face sign-in. `identify` finds the profile: { row, score, stillMatches(fresh) }.
+// It gets `checkOdoo(row)`, to ask Odoo about a likely profile before it is sure
 const signIn = async ({ deviceId, challengeId, ip }, identify, { recentIsEnough = false } = {}) => {
   let employee = null;
   try {
     // Finding and deleting in one step: the code works once
     const challenge = await FaceChallenge.findOneAndDelete({ _id: String(challengeId || ''), device: deviceId, expiresAt: { $gt: new Date() } });
     if (!challenge) throw REFUSALS.expired();
-    const { row, score, stillMatches, ms } = await identify();
+    // One check per profile: `identify` may start it early, the decision below waits for it
+    const checks = new Map();
+    const checkOdoo = (profile) => {
+      if (!checks.has(profile)) {
+        const check = inTime(refreshProfile(profile));
+        check.catch(() => {}); // reported below, if this is the employee
+        checks.set(profile, check);
+      }
+      return checks.get(profile);
+    };
+    const { row, score, stillMatches, ms } = await identify(checkOdoo);
     employee = await ProductionEmployee.findOne({ odooEmployeeId: row.odooEmployeeId });
     if (!row.enabled || !employee?.kioskEnabled || !employee.odooActive) throw REFUSALS.not_allowed();
 
@@ -251,7 +270,7 @@ const signIn = async ({ deviceId, challengeId, ip }, identify, { recentIsEnough 
     if (recentIsEnough && Date.now() - new Date(row.checkedAt).getTime() < RECENT_MS) return { employee, score, ms, recheck: () => recheck(row) };
     let fresh = row;
     try {
-      fresh = await inTime(refreshProfile(row));
+      fresh = await checkOdoo(row);
     } catch (err) {
       console.error('[face] Odoo check failed:', err.message);
       if (Date.now() - new Date(row.checkedAt).getTime() > env.face.odooGraceMinutes * 60 * 1000) throw REFUSALS.unavailable();
@@ -274,10 +293,19 @@ const ENROLLED = { template: { $ne: null }, modelVersion: MODEL_VERSION };
  * sends pictures only: it can neither name an employee nor report a match.
  */
 export const recognizeEmployee = ({ frames, ...request }) =>
-  signIn(request, async () => {
-    const vector = await readFrames(frames);
+  signIn(request, async (checkOdoo) => {
     // Disabled employees stay in the comparison, so their face is refused and never matched to a lookalike
-    return { ...matchFace(vector, await FaceProfile.find(ENROLLED).lean()), stillMatches: (fresh) => similarity(vector, open(fresh)) >= env.face.threshold };
+    const rows = await FaceProfile.find(ENROLLED).lean();
+    // Odoo takes longest: ask about the likely employee while the other pictures are read. Only a
+    // head start: who it is, and whether they may sign in, is decided with all pictures as always.
+    const vector = await readFrames(frames, (first) => {
+      try {
+        checkOdoo(matchFace(first, rows).row);
+      } catch {
+        // No clear match in one picture
+      }
+    });
+    return { ...matchFace(vector, rows), stillMatches: (fresh) => similarity(vector, open(fresh)) >= env.face.threshold };
   });
 
 // ---------- Recognition service on the factory network (face-service/) ----------

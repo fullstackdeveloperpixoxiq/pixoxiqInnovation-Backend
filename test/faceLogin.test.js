@@ -240,6 +240,32 @@ describe('recognition', () => {
   });
 });
 
+describe('early Odoo check', () => {
+  const asked = () => fakeOdoo.state.calls.filter((c) => c === 'hr.employee.search_read').length;
+
+  test('Odoo is asked once per sign-in, and not at all for a printed photo or a stranger', async () => {
+    await enroll(RAVI);
+    await enroll(MEERA);
+    let before_ = asked();
+    assert.equal((await showFace({ ravi: 1 })).status, 200);
+    assert.equal(asked() - before_, 1);
+    before_ = asked();
+    refused(await showFace({ ravi: 1 }, { front: { live: 0.1 } }), 'not_live');
+    refused(await showFace({ stranger: 1 }), 'not_recognized');
+    assert.equal(asked(), before_);
+  });
+
+  test('a first picture that looks like someone else does not decide who signs in', async () => {
+    await enroll(RAVI);
+    await enroll(MEERA);
+    const { challengeId } = await challenge();
+    const frames = [photo({ looks: { meera: 1, ravi: 0.75 } }), ...film({ ravi: 1, meera: 0.1 }).slice(1)];
+    const res = await raw('POST', '/kiosk/face/identify', { device: devices[0], body: { challengeId, frames } });
+    assert.equal(res.status, 200, res.text);
+    assert.equal(res.body.data.employee.firstName, 'Ravi');
+  });
+});
+
 describe('forged requests', () => {
   test('an employee ID or a claimed match from the tablet is ignored', async () => {
     await enroll(RAVI);

@@ -166,6 +166,8 @@ export const identify = asyncHandler(async (req, res) => {
 
 export const faceChallenge = asyncHandler(async (req, res) => {
   if (!faceLoginOn(req)) throw new ApiError(503, 'Face login is turned off. Please use your employee ID and PIN.');
+  // The server may have restarted since the tablet opened the kiosk
+  if (!faceServiceUrl()) loadModels().catch((err) => console.error('[face] models not loaded:', err.message));
   res.json({ success: true, data: await createChallenge(req.device._id) });
 });
 

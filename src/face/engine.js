@@ -31,7 +31,7 @@ const isPhoto = (b) =>
   (b[0] === 0xff && b[1] === 0xd8) || b.subarray(0, 4).toString('latin1') === '\x89PNG' || (b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP');
 
 /** Loads the models ahead of the first sign-in, which would otherwise wait for them */
-export const loadModels = () => Promise.all(['yunet.onnx', 'sface.onnx', 'minifasnet_v2.onnx', 'minifasnet_v1se.onnx'].map(model));
+export const loadModels = () => Promise.all(['yunet_free_size.onnx', 'sface.onnx', 'minifasnet_v2.onnx', 'minifasnet_v1se.onnx'].map(model));
 
 /** JPEG / PNG / WebP bytes -> { data (RGB), width, height }, or null when it is not a readable photo */
 export const decodeImage = async (buffer) => {
@@ -50,15 +50,18 @@ export const decodeImage = async (buffer) => {
   }
 };
 
-// Samples `img` at (x, y) = map(u, v) for each output pixel; outside the image is black.
-// Runs over a million times per picture: no arrays inside the loops, they made sign-in take seconds.
-const warp = (img, width, height, map, { bgr }) => {
+// Samples `img` at x = a*u + b*v + c, y = d*u + e*v + f for each output pixel (kept inside `clamp`
+// when given); outside the image is black. Runs hundreds of thousands of times per picture: no
+// function calls or arrays inside the loops, they made sign-in take seconds.
+const warp = (img, width, height, [a, b, c0, d, e, f], { bgr, clamp = [-Infinity, -Infinity, Infinity, Infinity] }) => {
+  const [minX, minY, maxX, maxY] = clamp;
   const out = new Float32Array(3 * width * height);
   const area = width * height;
   const { data, width: cols, height: rows } = img;
   for (let v = 0; v < height; v += 1) {
     for (let u = 0; u < width; u += 1) {
-      const [x, y] = map(u, v);
+      const x = Math.min(Math.max(a * u + b * v + c0, minX), maxX);
+      const y = Math.min(Math.max(d * u + e * v + f, minY), maxY);
       const x0 = Math.floor(x);
       const y0 = Math.floor(y);
       const left = x0 >= 0 && x0 < cols;
@@ -90,11 +93,14 @@ const overlap = (a, b) => {
 /** Faces, best first: { x, y, width, height, score, landmarks: [eye, eye, nose, mouth, mouth] } (image left to right) */
 export const detectFaces = async (img) => {
   const scale = DETECT_SIZE / Math.max(img.width, img.height);
-  const input = warp(img, DETECT_SIZE, DETECT_SIZE, (u, v) => [(u + 0.5) / scale - 0.5, (v + 0.5) / scale - 0.5], { bgr: true });
-  const out = await (await model('yunet.onnx')).run({ input });
+  // Only as large as the picture (in steps of 32): a square would be almost half empty for a wide camera
+  const [inputWidth, inputHeight] = [img.width, img.height].map((side) => Math.ceil(Math.round(side * scale) / 32) * 32);
+  const offset = 0.5 / scale - 0.5;
+  const input = warp(img, inputWidth, inputHeight, [1 / scale, 0, offset, 0, 1 / scale, offset], { bgr: true });
+  const out = await (await model('yunet_free_size.onnx')).run({ input });
   const found = [];
   for (const stride of [8, 16, 32]) {
-    const cols = DETECT_SIZE / stride;
+    const cols = inputWidth / stride;
     const [cls, obj, box, kps] = ['cls', 'obj', 'bbox', 'kps'].map((k) => out[`${k}_${stride}`].data);
     for (let i = 0; i < cls.length; i += 1) {
       const score = Math.sqrt(Math.min(Math.max(cls[i], 0), 1) * Math.min(Math.max(obj[i], 0), 1));
@@ -150,7 +156,7 @@ export const embedFace = async (img, face) => {
   });
   re /= norm;
   im /= norm;
-  const data = warp(img, 112, 112, (u, v) => [re * (u - tx) - im * (v - ty) + fx, im * (u - tx) + re * (v - ty) + fy], { bgr: false });
+  const data = warp(img, 112, 112, [re, -im, fx - re * tx + im * ty, im, re, fy - im * tx - re * ty], { bgr: false });
   const session = await model('sface.onnx');
   const raw = (await session.run({ [session.inputNames[0]]: data }))[session.outputNames[0]].data;
   const length = Math.hypot(...raw);
@@ -169,7 +175,7 @@ const liveScore = async (file, cropScale, img, face) => {
   const x2 = Math.min(img.width - 1, Math.trunc(cx + w / 2));
   const y2 = Math.min(img.height - 1, Math.trunc(cy + h / 2));
   const [sx, sy] = [(x2 - x1 + 1) / 80, (y2 - y1 + 1) / 80];
-  const input = warp(img, 80, 80, (u, v) => [Math.min(Math.max((u + 0.5) * sx - 0.5, 0), x2 - x1) + x1, Math.min(Math.max((v + 0.5) * sy - 0.5, 0), y2 - y1) + y1], { bgr: true });
+  const input = warp(img, 80, 80, [sx, 0, 0.5 * sx - 0.5 + x1, 0, sy, 0.5 * sy - 0.5 + y1], { bgr: true, clamp: [x1, y1, x2, y2] });
   const session = await model(file);
   const logits = (await session.run({ [session.inputNames[0]]: input }))[session.outputNames[0]].data;
   const max = Math.max(...logits);
