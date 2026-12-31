@@ -124,10 +124,10 @@ export const refreshAllProfiles = async (options) => {
 };
 
 /** Records consent and builds the template from the Odoo photo */
-export const enrollProfile = async (id, { by, note }) => {
+export const enrollProfile = async (id, { by }) => {
   const row = await FaceProfile.findOneAndUpdate(
     { odooEmployeeId: id },
-    { $set: { consentAt: new Date(), consentBy: by, consentNote: note, enabled: true, source: 'odoo' } },
+    { $set: { consentAt: new Date(), consentBy: by, enabled: true, source: 'odoo' } },
     { upsert: true, new: true }
   ).lean();
   return refreshProfile(row, { force: true });
@@ -215,7 +215,7 @@ const readFrames = async (frames, onFirst = () => {}) => {
  * template stays in use until a new recording succeeds. `allowed` is a check that runs meanwhile:
  * nothing is saved when it fails.
  */
-export const recordProfile = async (id, { by, note, frames, allowed }) => {
+export const recordProfile = async (id, { by, frames, allowed }) => {
   const [vector] = await Promise.all([readFrames(frames), allowed]);
   const others = readTemplates(await FaceProfile.find({ odooEmployeeId: { $ne: id }, template: { $ne: null }, modelVersion: MODEL_VERSION }).lean());
   const [same] = others.map((o) => ({ id: o.id, score: similarity(vector, o.vector) })).sort((a, b) => b.score - a.score);
@@ -226,7 +226,6 @@ export const recordProfile = async (id, { by, note, frames, allowed }) => {
   const values = {
     consentAt: now,
     consentBy: by,
-    consentNote: note,
     enabled: before?.consentAt ? before.enabled : true, // recording again does not undo HR's switch
     source: 'camera',
     template: seal(id, vector),

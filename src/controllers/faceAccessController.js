@@ -112,12 +112,9 @@ export const listFaceAccess = asyncHandler(async (req, res) => {
 });
 
 // Checked before any picture is read
-const readConsent = (req, employee) => {
+const requireConsent = (req, employee) => {
   if (!employee.odooActive) throw ApiError.badRequest('This employee is archived in Odoo');
   if (req.body.consent !== true) throw ApiError.badRequest('Record the employee’s consent first', { consent: 'Required' });
-  const note = String(req.body.note || '').trim().slice(0, 300);
-  if (note.length < 5) throw ApiError.badRequest('Say where the signed consent is kept', { note: 'Required' });
-  return note;
 };
 
 const turnKioskOn = async (req, employee) => {
@@ -128,18 +125,18 @@ const turnKioskOn = async (req, employee) => {
 
 export const enroll = asyncHandler(async (req, res) => {
   const employee = await findEmployee(req.params.id);
-  const note = readConsent(req, employee);
+  requireConsent(req, employee);
   // Recorded before any photo is read
-  await audit({ action: 'face_consent', employee: employee._id, admin: req.admin._id, detail: note, ip: req.ip });
+  await audit({ action: 'face_consent', employee: employee._id, admin: req.admin._id, detail: 'agreed in writing', ip: req.ip });
   await turnKioskOn(req, employee);
-  send(res, await fromOdoo(() => enrollProfile(employee.odooEmployeeId, { by: req.admin.name, note })));
+  send(res, await fromOdoo(() => enrollProfile(employee.odooEmployeeId, { by: req.admin.name })));
 });
 
 // No photo in Odoo, or an old one: HR takes pictures of the employee instead. HR only, never on the
 // kiosk itself, where anyone could register their own face under someone else's name.
 export const record = asyncHandler(async (req, res) => {
   const employee = await findEmployee(req.params.id);
-  const note = readConsent(req, employee);
+  requireConsent(req, employee);
   if (!isEncryptionConfigured()) throw new ApiError(409, 'Face login needs AI_ENCRYPTION_KEY on the server');
   const id = employee.odooEmployeeId;
   // Odoo answers while the pictures are read
@@ -151,7 +148,7 @@ export const record = asyncHandler(async (req, res) => {
   const log = (outcome, detail) => audit({ action: 'face_record', outcome, employee: employee._id, admin: req.admin._id, detail, ip: req.ip });
   let profile;
   try {
-    profile = await recordProfile(id, { by: req.admin.name, note, frames: req.body.frames, allowed });
+    profile = await recordProfile(id, { by: req.admin.name, frames: req.body.frames, allowed });
   } catch (err) {
     if (!err.reason) throw err;
     const other = err.sameAs && ((await ProductionEmployee.findOne({ odooEmployeeId: err.sameAs }).lean())?.name || 'another employee');
@@ -160,7 +157,7 @@ export const record = asyncHandler(async (req, res) => {
     if (other) throw new ApiError(409, `This face is already registered for ${other}. Check that the right employee is selected and that the face on file for ${other} is really theirs.`);
     throw new ApiError(422, RECORD_TEXT[err.reason] || err.message);
   }
-  await log('ok', note);
+  await log('ok', 'agreed in writing');
   // Recording again leaves the production manager's kiosk switch alone
   if (!before?.consentAt) await turnKioskOn(req, employee);
   send(res, profile);

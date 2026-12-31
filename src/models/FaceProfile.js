@@ -6,7 +6,7 @@ const faceProfileSchema = new mongoose.Schema({
   odooEmployeeId: { type: Number, required: true, unique: true },
   consentAt: Date,
   consentBy: String,
-  consentNote: String,
+  consentNote: String, // where the form is kept; no longer asked, only on older records
   enabled: { type: Boolean, default: true },
   // Where the template comes from: the photo in Odoo, or pictures HR took with a camera
   source: { type: String, enum: ['odoo', 'camera'], default: 'odoo' },

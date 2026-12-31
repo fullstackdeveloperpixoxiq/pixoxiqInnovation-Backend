@@ -113,8 +113,8 @@ const odooEmployee = (id) => fakeOdoo.state.employees.find((e) => e.id === id);
 let clock = 0;
 const setPhoto = (id, image) => Object.assign(odooEmployee(id), { image_1920: image, write_date: `2026-12-24 10:00:${String((clock += 1)).padStart(2, '0')}` });
 const mongoId = async (odooEmployeeId) => (await ProductionEmployee.findOne({ odooEmployeeId })).id;
-const enroll = async (id, body = { consent: true, note: 'Signed form, HR file' }, token = hr) => raw('POST', `/face-access/${await mongoId(id)}/enroll`, { token, body });
-const record = async (id, frames, body = { consent: true, note: 'Signed form, HR file' }, token = hr) => raw('POST', `/face-access/${await mongoId(id)}/record`, { token, body: { ...body, frames } });
+const enroll = async (id, body = { consent: true }, token = hr) => raw('POST', `/face-access/${await mongoId(id)}/enroll`, { token, body });
+const record = async (id, frames, body = { consent: true }, token = hr) => raw('POST', `/face-access/${await mongoId(id)}/record`, { token, body: { ...body, frames } });
 const access = async (id) => {
   const employeeId = await mongoId(id);
   return (await raw('GET', '/face-access', { token: hr })).body.data.employees.find((e) => e.id === employeeId);
@@ -410,8 +410,8 @@ describe('face recorded with the camera', () => {
   });
 
   test('needs consent, HR access and an employee who is active in Odoo', async () => {
-    assert.equal((await record(503, film({ arjun: 1 }), { consent: false, note: 'Signed form' })).status, 400);
-    assert.equal((await record(503, film({ arjun: 1 }), { consent: true, note: '' })).status, 400);
+    assert.equal((await record(503, film({ arjun: 1 }), { consent: false })).status, 400);
+    assert.equal((await record(503, film({ arjun: 1 }), {})).status, 400);
     assert.equal((await record(503, film({ arjun: 1 }), undefined, manager)).status, 403);
     assert.equal((await record(503, film({ arjun: 1 }), undefined, null)).status, 401);
     fakeOdoo.state.mode = 'down';
@@ -457,8 +457,8 @@ describe('face recorded with the camera', () => {
 
 describe('consent, privacy and HR controls', () => {
   test('no photo is read before consent is recorded', async () => {
-    assert.equal((await enroll(RAVI, { consent: false, note: 'Signed form' })).status, 400);
-    assert.equal((await enroll(RAVI, { consent: true, note: '' })).status, 400);
+    assert.equal((await enroll(RAVI, { consent: false })).status, 400);
+    assert.equal((await enroll(RAVI, {})).status, 400);
     assert.equal((await raw('POST', `/face-access/${await mongoId(RAVI)}/refresh`, { token: hr })).status, 400);
     await raw('POST', '/face-access/refresh', { token: hr });
     assert.equal(await FaceProfile.countDocuments(), 0);
