@@ -29,6 +29,12 @@ export const createFakeOdoo = ({ apiKey, db }) => {
       { id: 233, name: 'United States', code: 'US' },
       { id: 2, name: 'United Arab Emirates', code: 'AE' },
     ],
+    partners: [
+      { id: 601, name: 'City Mobiles', customer_rank: 2 },
+      { id: 602, name: 'Metro Traders', customer_rank: 1 },
+      { id: 603, name: 'City Mobiles', customer_rank: 1 },
+      { id: 604, name: 'Parts Supplier', customer_rank: 0 },
+    ],
     // Manufacturing (Odoo 19 mrp + mrp_workorder): ids and shapes as read from PIXOXIQ's Odoo
     employees: [
       { id: 501, name: 'Ravi Kumar', barcode: 'EMP001', department_id: [1, 'Production'], job_title: 'Operator', active: true },
@@ -92,6 +98,7 @@ export const createFakeOdoo = ({ apiKey, db }) => {
       // Odoo 19 crm.lead (no `mobile` field any more)
       'crm.lead': ['name', 'contact_name', 'partner_name', 'email_from', 'phone', 'country_id', 'city', 'description', 'type', 'source_id', 'tag_ids', 'user_id', 'active'],
       'res.country': ['name', 'code'],
+      'res.partner': ['name', 'customer_rank'],
       'hr.employee': ['name', 'barcode', 'pin', 'department_id', 'job_title', 'active', 'user_id', 'image_1920', 'image_128', 'write_date'],
       'mrp.workorder': ['name', 'production_id', 'workcenter_id', 'operation_id', 'product_id', 'state', 'qty_production', 'qty_produced', 'qty_producing', 'qty_remaining', 'product_uom_id', 'employee_ids', 'employee_assigned_ids', 'connected_employee_ids', 'date_start', 'time_ids'],
       'mrp.workcenter': ['name', 'code', 'employee_ids', 'company_id'],
@@ -132,6 +139,7 @@ export const createFakeOdoo = ({ apiKey, db }) => {
   };
 
   const table = (model) => ({ 'hr.applicant': state.applicants, 'hr.job': state.jobs, 'ir.attachment': state.attachments, 'utm.source': state.sources, 'crm.lead': state.leads, 'res.country': state.countries,
+      'res.partner': state.partners,
       'hr.employee': state.employees,
       'hr.attendance': state.hrAttendances,
       'mrp.workorder': state.workorders,

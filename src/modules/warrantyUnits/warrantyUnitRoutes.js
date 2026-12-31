@@ -7,6 +7,7 @@ import {
   deleteRun,
   getRun,
   getUnit,
+  listCustomers,
   listProducts,
   listRuns,
   listUnits,
@@ -29,6 +30,7 @@ router.post('/u/:code/start', startWarranty);
 router.patch('/u/:code/sale-date', manageOnly, correctSaleDate);
 router.post('/u/:code/cancel', manageOnly, cancelWarranty);
 router.get('/products', manageOnly, listProducts);
+router.get('/customers', manageOnly, listCustomers);
 router.get('/runs', manageOnly, listRuns);
 router.post('/runs', manageOnly, createRun);
 router.get('/runs/:id', manageOnly, getRun);

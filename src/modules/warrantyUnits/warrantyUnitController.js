@@ -5,6 +5,7 @@ import { usesPermissions } from '../../middleware/auth.js';
 import ApiError from '../../utils/ApiError.js';
 import asyncHandler from '../../utils/asyncHandler.js';
 import { buildListQuery, paginate } from '../../utils/queryBuilder.js';
+import { cached, hrCall as odoo, requireModel } from '../hr/hrOdoo.js';
 import { STATUSES, daysLeft, isDateKey, newCode, parseCode, statusFilter, statusOf, today, warrantyEndFor } from './warrantyDates.js';
 
 // Warranty portal: a unique ID per product piece, and the warranty that starts on its sale date.
@@ -194,6 +195,22 @@ export const cancelWarranty = asyncHandler(async (req, res) => {
 export const listProducts = asyncHandler(async (req, res) => {
   const items = await Product.find({ isActive: true }).sort('order name').select('name sku warranty');
   res.json({ success: true, data: items });
+});
+
+// GET /api/warranty-units/customers: customer names from Odoo, suggested when IDs are created or dispatched
+export const listCustomers = asyncHandler(async (req, res) => {
+  const fields = await requireModel('res.partner', 'Customer list');
+  const names = await cached('warrantyUnits:customers', 60_000, async () => {
+    const partners = await odoo('res.partner', 'search_read', {
+      // customer_rank comes with Odoo Invoicing; without it customers cannot be told apart from other contacts
+      domain: fields.has('customer_rank') ? [['customer_rank', '>', 0]] : [],
+      fields: ['name'],
+      order: 'name',
+      limit: 5000,
+    });
+    return [...new Set(partners.map((p) => (p.name || '').trim()).filter(Boolean))];
+  });
+  res.json({ success: true, data: names });
 });
 
 // GET /api/warranty-units/runs

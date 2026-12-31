@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { createFakeOdoo } from './fakeOdoo.js';
 
 const freePort = () =>
   new Promise((resolve, reject) => {
@@ -46,6 +47,12 @@ process.env.MONGO_URI = mongoUri;
 process.env.JWT_SECRET = 'test-secret-for-warranty-tests-only-0123456789';
 process.env.AI_ENCRYPTION_KEY = '33'.repeat(32);
 process.env.NODE_ENV = 'test';
+
+const ODOO_KEY = 'test-odoo-warranty-key-0123456789';
+const fakeOdoo = createFakeOdoo({ apiKey: ODOO_KEY, db: 'pixoxiq-test' });
+const odooPort = await freePort();
+await new Promise((r) => fakeOdoo.server.listen(odooPort, '127.0.0.1', r));
+Object.assign(process.env, { ODOO_URL: `http://127.0.0.1:${odooPort}`, ODOO_DB: 'pixoxiq-test', ODOO_API_KEY: ODOO_KEY, ODOO_RETRY_DELAY_MS: '10' });
 
 const { default: mongoose } = await import('mongoose');
 const { default: app } = await import('../src/app.js');
@@ -98,6 +105,7 @@ before(async () => {
 
 after(async () => {
   await new Promise((r) => server?.close(r));
+  await new Promise((r) => fakeOdoo.server.close(r));
   await mongoose.disconnect();
   if (mongodProc) {
     mongodProc.kill();
@@ -170,6 +178,15 @@ describe('access', () => {
     assert.equal((await call('GET', '/runs', { auth: await account('super@example.com', undefined, 'superadmin') })).status, 200);
     assert.equal((await call('GET', '/runs', { auth: await account('old@example.com', undefined, 'admin') })).status, 200);
     assert.equal((await call('GET', '', { auth: await account('oldsales@example.com', undefined, 'sales') })).status, 403);
+  });
+});
+
+describe('customer list', () => {
+  test('managers get each Odoo customer once, without suppliers; sales accounts get nothing', async () => {
+    assert.equal((await call('GET', '/customers', { auth: sales })).status, 403);
+    const res = await call('GET', '/customers');
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    assert.deepEqual(res.body.data, ['City Mobiles', 'Metro Traders']);
   });
 });
 
